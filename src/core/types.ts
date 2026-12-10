@@ -1,0 +1,251 @@
+// Shared types for the analysis and cleaning engine.
+
+export type Format = 'jpeg' | 'png' | 'webp';
+
+/**
+ * What a piece of metadata is about. The cleaning options remove metadata by kind.
+ * `technical` is never removed: it is needed to show the image exactly as before.
+ */
+export type Kind =
+  | 'location'
+  | 'device'
+  | 'author'
+  | 'dates'
+  | 'software'
+  | 'description'
+  | 'camera'
+  | 'thumbnail'
+  | 'ai-params'
+  | 'c2pa'
+  | 'ai-label'
+  | 'hidden'
+  | 'other'
+  | 'technical';
+
+export const REMOVABLE_KINDS: Kind[] = [
+  'location',
+  'device',
+  'author',
+  'dates',
+  'software',
+  'description',
+  'camera',
+  'thumbnail',
+  'ai-params',
+  'c2pa',
+  'ai-label',
+  'hidden',
+  'other',
+];
+
+export type SecretType =
+  | 'google-api-key'
+  | 'openai-key'
+  | 'anthropic-key'
+  | 'huggingface-token'
+  | 'github-token'
+  | 'replicate-token'
+  | 'aws-key'
+  | 'slack-token'
+  | 'discord-webhook'
+  | 'telegram-token'
+  | 'jwt'
+  | 'private-key'
+  | 'generic-secret'
+  | 'private-link'
+  | 'home-path'
+  | 'private-ip'
+  | 'email';
+
+export type Severity = 'high' | 'medium' | 'low';
+
+export interface SecretMatch {
+  type: SecretType;
+  severity: Severity;
+  /** The match with most characters hidden, safe to show on screen. */
+  masked: string;
+  /** For generic secrets: the name of the JSON key that held the value. */
+  hint?: string;
+}
+
+/** Container a field lives in, for display ("where was this found?"). */
+export type Group =
+  | 'EXIF'
+  | 'XMP'
+  | 'IPTC'
+  | 'Photoshop'
+  | 'C2PA'
+  | 'JPEG'
+  | 'PNG'
+  | 'WebP'
+  | 'ICC';
+
+export interface Preview {
+  mime: string;
+  bytes: Uint8Array;
+}
+
+export interface Field {
+  /** Unique within one file. */
+  id: string;
+  kind: Kind;
+  group: Group;
+  /** Canonical name, e.g. `GPSLatitude`, `parameters`, `dc:creator`. */
+  key: string;
+  /** Human-readable value (may be long; the UI truncates it). */
+  value: string;
+  /** Extra location detail, e.g. `GPS`, `tEXt`, `APP13`. */
+  where?: string;
+  /** Sensitive data found inside the value. */
+  secrets: SecretMatch[];
+  /** Set when the field reveals that the file was made or edited with AI. */
+  ai?: AiSignal;
+  /** Size in bytes, for binary blobs (thumbnails, hidden data…). */
+  size?: number;
+  /** An embedded image that can be shown to the user (e.g. an EXIF thumbnail). */
+  preview?: Preview;
+  /**
+   * For composite blocks (C2PA): kinds of personal data found inside. The block is removed
+   * when any of these kinds is removed.
+   */
+  contains?: Kind[];
+}
+
+export interface AiSignal {
+  source: 'xmp-label' | 'c2pa' | 'params' | 'software' | 'description';
+  tool?: string;
+  /** IPTC digital source type URI, when known. */
+  digitalSourceType?: string;
+}
+
+export interface AiSummary {
+  detected: boolean;
+  tools: string[];
+  /** IPTC digital source type to keep as the AI label, if any signal gives one. */
+  labelValue?: string;
+  /** True when C2PA says the image was captured by a camera. */
+  cameraCapture: boolean;
+}
+
+export interface C2paAction {
+  action: string;
+  digitalSourceType?: string;
+  softwareAgent?: string;
+  when?: string;
+}
+
+export interface C2paManifest {
+  label: string;
+  generator?: string;
+  title?: string;
+  format?: string;
+  signer?: string;
+  issuer?: string;
+  actions: C2paAction[];
+  ingredients: string[];
+  assertions: string[];
+  hasThumbnail: boolean;
+  hasIdentity: boolean;
+  hasLocation: boolean;
+  hasSoftBinding: boolean;
+}
+
+export interface C2paSummary {
+  manifests: C2paManifest[];
+  /** Label of the active (most recent) manifest. */
+  active?: string;
+  thumbnails: Preview[];
+  size: number;
+  error?: string;
+}
+
+export type WarningCode =
+  | 'invisible-watermark'
+  | 'durable-credentials'
+  | 'camera-credentials'
+  | 'thumbnail-may-differ'
+  | 'hidden-video'
+  | 'hidden-data'
+  | 'unknown-critical-chunk'
+  | 'damaged-metadata'
+  | 'remote-credentials';
+
+export interface Analysis {
+  format: Format;
+  size: number;
+  width?: number;
+  height?: number;
+  fields: Field[];
+  c2pa?: C2paSummary;
+  ai: AiSummary;
+  warnings: WarningCode[];
+  /** GPS position found in EXIF, if any. */
+  location?: { lat: number; lon: number };
+  /** Format-specific parsed structure, used by `clean`. */
+  internal: unknown;
+  /** Original bytes. */
+  bytes: Uint8Array;
+}
+
+export type PresetId = 'privacy' | 'prompt' | 'everything' | 'custom';
+
+export interface CleanOptions {
+  /** Kinds to remove. `technical` is ignored. */
+  remove: Kind[];
+  /** Remove every field that contains sensitive data, whatever its kind. */
+  removeSensitive: boolean;
+}
+
+export type NoteCode =
+  | 'c2pa-invalidated'
+  | 'ai-label-written'
+  | 'makernote-dropped'
+  | 'tiff-thumbnail-dropped'
+  | 'apple-idot-dropped'
+  | 'iptc-digest-dropped'
+  | 'nothing-to-remove';
+
+export interface CleanResult {
+  bytes: Uint8Array;
+  changed: boolean;
+  removed: Field[];
+  kept: Field[];
+  notes: NoteCode[];
+  /** IPTC digital source type written into the cleaned file, if any. */
+  aiLabel?: string;
+}
+
+/** Decision for each field id. */
+export type Decisions = Map<string, 'remove' | 'keep'>;
+
+/** What cleaning will do, computed before writing (the UI shows it). */
+export interface Plan {
+  decisions: Decisions;
+  /** AI label that will be written into XMP because its original source is removed. */
+  aiLabel?: string;
+  /** C2PA has to go because the file changes (its signature would no longer be valid). */
+  c2paInvalidated: boolean;
+  /** True when the output would be identical to the input. */
+  unchanged: boolean;
+}
+
+export interface WriteContext {
+  decisions: Decisions;
+  /** If set, the writer must make sure the output carries this AI label in XMP. */
+  aiLabel?: string;
+  notes: Set<NoteCode>;
+}
+
+export class UnsupportedFormatError extends Error {
+  constructor(public readonly detected: string) {
+    super(`Unsupported format: ${detected}`);
+    this.name = 'UnsupportedFormatError';
+  }
+}
+
+export class CorruptFileError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CorruptFileError';
+  }
+}

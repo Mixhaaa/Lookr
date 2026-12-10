@@ -1,0 +1,4 @@
+# Only for development: tests/independent.test.ts uses Pillow to check cleaned files,
+# and scripts/make_fixtures.py also needs cryptography to sign the test C2PA manifests.
+pillow>=11
+cryptography>=45

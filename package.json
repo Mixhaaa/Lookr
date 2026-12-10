@@ -1,0 +1,30 @@
+{
+  "name": "lookr",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Mira qué revelan tus imágenes antes de compartirlas y limpia sus metadatos sin perder calidad. Todo ocurre en tu navegador.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tests",
+    "test": "vitest run",
+    "fixtures": "python3 scripts/make_fixtures.py"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}
