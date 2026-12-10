@@ -1,10 +1,13 @@
-// Lookr's service worker: keeps a copy of the app so it also works offline.
-// It only ever fetches files of this same site. Your images never pass through here.
+// Lookr's service worker: keeps a copy of the app so it also works offline, and receives files
+// shared to Lookr from other apps (Android). It only ever fetches files of this same site: the files
+// you check are never sent anywhere.
 // The build fills in VERSION and FILES (see vite.config.ts).
 
 const VERSION = '__VERSION__';
 const FILES = __FILES__;
 const CACHE = `lookr-${VERSION}`;
+// Files shared to Lookr wait here until the page takes them (src/app/inbox.ts).
+const INBOX = 'lookr-inbox';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -19,15 +22,34 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       // Copies of older versions are no longer needed.
-      for (const key of await caches.keys()) if (key.startsWith('lookr-') && key !== CACHE) await caches.delete(key);
+      for (const key of await caches.keys()) if (key.startsWith('lookr-') && key !== CACHE && key !== INBOX) await caches.delete(key);
       await self.clients.claim();
     })(),
   );
 });
 
+/** Files shared from another app (the manifest's share_target): kept on the device for the page. */
+async function receiveShare(req) {
+  const data = await req.formData();
+  const inbox = await caches.open(INBOX);
+  let n = 0;
+  for (const file of data.getAll('files')) {
+    if (typeof file === 'string') continue;
+    const headers = { 'content-type': file.type || 'application/octet-stream', 'x-name': encodeURIComponent(file.name || 'file') };
+    await inbox.put(new Request(`./inbox/${Date.now()}-${n++}`), new Response(file, { headers }));
+  }
+  return Response.redirect('./?shared=1', 303);
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (req.method === 'POST' && url.pathname.endsWith('/share-target')) {
+    event.respondWith(receiveShare(req).catch(() => Response.redirect('./', 303)));
+    return;
+  }
+  if (req.method !== 'GET') return;
 
   if (req.mode === 'navigate') {
     // The page: network first, so updates arrive; the saved copy when offline.

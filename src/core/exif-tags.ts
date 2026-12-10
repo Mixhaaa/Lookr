@@ -18,6 +18,7 @@ const IFD0: Record<number, TagDef> = {
   0x0110: ['Model', 'device'],
   0x0112: ['Orientation', 'technical'],
   0x0115: ['SamplesPerPixel', 'other'],
+  0x0116: ['RowsPerStrip', 'other'],
   0x011a: ['XResolution', 'technical'],
   0x011b: ['YResolution', 'technical'],
   0x011c: ['PlanarConfiguration', 'other'],

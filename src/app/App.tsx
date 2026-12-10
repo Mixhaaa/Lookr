@@ -1,54 +1,91 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { PRESETS, type CleanOptions, type PresetId } from '../core';
-import { t } from '../i18n';
-import { cleanName, saveBytes, saveZip } from './download';
-import { DropZone } from './DropZone';
-import { FileCard } from './FileCard';
-import { cleanItem, currentOutput, loadFile, mimeOf, newItem, type FileItem } from './files';
-import { IconCheck, IconDownload, IconKey, IconLock, IconPin, IconSparkle, IconWifiOff, Logo } from './icons';
+// The page: the home page until files are chosen, then the workspace (the mode, the files and what to
+// do with them). On a phone the main action stays in a bar at the bottom of the screen.
 
-const FEATURE_ICONS = [IconPin, IconSparkle, IconKey, IconCheck];
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { PRESETS, REMOVABLE_KINDS, type CleanOptions, type PresetId } from '../core';
+import { applyDocument, lang as startLang, setLang, t, type Lang } from '../i18n';
+import { canShareFiles, prefersShare, saveBlob, shareFiles } from './download';
+import { AddButton } from './DropZone';
+import { exampleFile, type Example } from './examples';
+import { FileCard } from './FileCard';
+import { checkOutput, cleanItem, currentOutput, loadFile, newItem, releaseItem, type FileItem, type Output } from './files';
+import { Home } from './Home';
+import { IconCode, IconDownload, IconShare, IconX, Logo } from './icons';
+import { takeSharedFiles } from './inbox';
+import { isVideo, outputName } from './names';
+import { loadPref, savePref } from './prefs';
 import { PresetPicker } from './PresetPicker';
+import { LangSwitch, ThemeSwitch } from './Settings';
+import { applyTheme, onSystemTheme, setTheme, storedTheme, type ThemePref } from './theme';
+import { zipBlobs } from './zip';
 
 // Set by the GitHub Pages workflow; a local build without it simply shows no source link.
 const REPO_URL: string | undefined = import.meta.env.VITE_REPO_URL || undefined;
 
-const EXAMPLES: Array<{ label: string; name: string; type: string; load: () => Promise<{ default: string }> }> = [
-  { label: t.examples.camera, name: 'foto-cumple.jpg', type: 'image/jpeg', load: () => import('../examples/camera.jpg?inline') },
-  { label: t.examples.comfy, name: 'comfyui_00042_.png', type: 'image/png', load: () => import('../examples/ai-comfyui.png?inline') },
-  { label: t.examples.c2pa, name: 'retrato-editado.webp', type: 'image/webp', load: () => import('../examples/c2pa-edit.webp?inline') },
-];
+type How = 'download' | 'share';
 
-/** Vite inlines the examples as data: URLs; decoding them needs no network request. */
-function dataUrlToBytes(url: string): Uint8Array {
-  const bin = atob(url.slice(url.indexOf(',') + 1));
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
+const PRESET_IDS: PresetId[] = ['privacy', 'location', 'prompt', 'everything', 'custom'];
+const isPreset = (v: unknown): v is PresetId => typeof v === 'string' && (PRESET_IDS as string[]).includes(v);
+const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+const isOptions = (v: unknown): v is CleanOptions => {
+  const o = v as CleanOptions;
+  return !!o && Array.isArray(o.remove) && o.remove.every((k) => REMOVABLE_KINDS.includes(k)) && typeof o.removeSensitive === 'boolean';
+};
+const DEFAULT_CUSTOM: CleanOptions = { remove: [...PRESETS.privacy.remove], removeSensitive: true };
 
 export function App() {
+  const [lang, setLangState] = useState<Lang>(startLang);
+  const [theme, setThemeState] = useState<ThemePref>(storedTheme);
   const [files, setFiles] = useState<FileItem[]>([]);
-  const [preset, setPreset] = useState<PresetId>('privacy');
-  const [custom, setCustom] = useState<CleanOptions>({ ...PRESETS.privacy, remove: [...PRESETS.privacy.remove] });
+  const [preset, setPresetState] = useState<PresetId>(() => loadPref('preset', 'privacy', isPreset));
+  const [custom, setCustomState] = useState<CleanOptions>(() => loadPref('custom', DEFAULT_CUSTOM, isOptions));
+  const [neutral, setNeutralState] = useState<boolean>(() => loadPref('neutral-names', false, isBool));
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string>();
   const filesRef = useRef(files);
   filesRef.current = files;
+  // On a phone the share sheet (Save Image, WhatsApp…) is the main way to keep a file; on a computer, downloading.
+  const share = useMemo(prefersShare, []);
 
   const options = useMemo(() => (preset === 'custom' ? custom : PRESETS[preset]), [preset, custom]);
+  const setPreset = (p: PresetId) => (setPresetState(p), savePref('preset', p));
+  const setCustom = (o: CleanOptions) => (setCustomState(o), savePref('custom', o));
+  const setNeutral = (on: boolean) => (setNeutralState(on), savePref('neutral-names', on));
+
+  useEffect(() => applyDocument(), []);
+  useEffect(() => {
+    applyTheme(theme);
+    return theme === 'auto' ? onSystemTheme(() => applyTheme('auto')) : undefined;
+  }, [theme]);
+
+  const changeLang = (l: Lang) => {
+    setLang(l);
+    setLangState(l);
+  };
+  const changeTheme = (p: ThemePref) => {
+    setTheme(p);
+    setThemeState(p);
+  };
+
+  const say = useCallback((text: string) => setNotice(text), []);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const update = (id: string, fn: (f: FileItem) => FileItem) => setFiles((list) => list.map((f) => (f.id === id ? fn(f) : f)));
 
   const addFiles = useCallback(async (list: File[]) => {
-    const items = list.map((f) => ({ file: f, item: newItem(f) }));
-    setFiles((cur) => [...cur, ...items.map((x) => x.item)]);
+    const items = list.map(newItem);
+    setFiles((cur) => [...cur, ...items]);
     // One at a time keeps the page responsive with large batches.
-    for (const { file, item } of items) {
-      const loaded = await loadFile(item, file);
+    for (const item of items) {
+      const loaded = await loadFile(item);
       setFiles((cur) => {
         if (!cur.some((f) => f.id === item.id)) {
-          if (loaded.previewUrl) URL.revokeObjectURL(loaded.previewUrl);
+          releaseItem(loaded);
           return cur;
         }
         return cur.map((f) => (f.id === item.id ? loaded : f));
@@ -105,145 +142,223 @@ export function App() {
     };
   }, [addFiles]);
 
-  const outputFor = (item: FileItem) => {
+  // Files shared to Lookr from another app (Android): the service worker left them in the inbox.
+  useEffect(() => {
+    if (!new URLSearchParams(location.search).has('shared')) return;
+    history.replaceState(null, '', location.pathname);
+    takeSharedFiles()
+      .then((list) => (list.length ? addFiles(list) : undefined))
+      .catch((e) => console.error(e));
+  }, [addFiles]);
+
+  // From the home page to the workspace: start at the top, with the focus on the page's heading.
+  const hasFiles = files.length > 0;
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!hasFiles) return;
+    window.scrollTo({ top: 0 });
+    heading.current?.focus({ preventScroll: true });
+  }, [hasFiles]);
+
+  // Neutral names are numbered per kind: foto-1.jpg, foto-2.jpg, video-1.mp4…
+  const numbers = useMemo(() => {
+    const n = new Map<string, number>();
+    let images = 0;
+    let videos = 0;
+    for (const f of files) if (f.analysis) n.set(f.id, isVideo(f.analysis.format) ? ++videos : ++images);
+    return n;
+  }, [files]);
+
+  const nameFor = (item: FileItem, out: Output) => outputName(item.name, item.analysis!.format, numbers.get(item.id) ?? 1, neutral, out.result.changed);
+
+  /** The clean copy for the current options, made now if needed. Synchronous: the share sheet must open in the same click. */
+  const outputFor = (item: FileItem): Output => {
     const existing = currentOutput(item, options);
     if (existing) return existing;
     const out = cleanItem(item, options);
     update(item.id, (f) => ({ ...f, output: out }));
+    if (out.checking) void checkOutput(item, out).then((done) => update(item.id, (f) => (f.output === out ? { ...f, output: done } : f)));
     return out;
   };
 
-  const download = (id: string) => {
-    const item = filesRef.current.find((f) => f.id === id);
-    if (!item?.analysis) return;
-    const out = outputFor(item);
-    const name = out.result.changed ? cleanName(item.name, t.suffix) : item.name;
-    saveBytes(out.result.bytes, name, mimeOf(item));
-  };
-
-  const cleanAll = async () => {
-    const ready = filesRef.current.filter((f) => f.status === 'ready' && f.analysis);
-    if (!ready.length) return;
+  const download = async (list: File[]) => {
+    if (list.length === 1) return saveBlob(list[0], list[0].name);
     setBusy(true);
-    await new Promise((r) => setTimeout(r, 20)); // let the "working" state paint
     try {
-      const outs = ready.map((item) => ({ item, out: outputFor(item) }));
-      if (outs.length === 1) download(outs[0].item.id);
-      else
-        saveZip(
-          outs.map(({ item, out }) => ({ name: out.result.changed ? cleanName(item.name, t.suffix) : item.name, bytes: out.result.bytes })),
-          t.batch.zipName,
-        );
+      saveBlob(await zipBlobs(list.map((f) => ({ name: f.name, blob: f }))), t.batch.zipName);
+    } catch (e) {
+      console.error(e);
+      say(t.file.errors.unknown);
     } finally {
       setBusy(false);
     }
   };
 
+  const deliver = (list: File[], how: How) => {
+    if (how === 'download') return void download(list);
+    void shareFiles(list).then((outcome) => {
+      // A type the share sheet does not take (a .mov on Android…): download instead.
+      if (outcome === 'unsupported') void download(list);
+      else if (outcome === 'failed') say(t.file.errors.shareFailed);
+    });
+  };
+
+  const fileOf = (item: FileItem) => {
+    const out = outputFor(item);
+    return new File([out.blob], nameFor(item, out), { type: out.blob.type });
+  };
+
+  const cleanOne = (id: string, how: How) => {
+    const item = filesRef.current.find((f) => f.id === id);
+    if (item?.analysis) deliver([fileOf(item)], how);
+  };
+
+  const cleanable = files.filter((f) => f.status === 'ready' && f.analysis);
+  const cleanAll = (how: How) => {
+    const ready = filesRef.current.filter((f) => f.status === 'ready' && f.analysis);
+    if (ready.length && !busy) deliver(ready.map(fileOf), how);
+  };
+
   const remove = (id: string) =>
     setFiles((list) => {
       const f = list.find((x) => x.id === id);
-      if (f?.previewUrl) URL.revokeObjectURL(f.previewUrl);
+      if (f) releaseItem(f);
       return list.filter((x) => x.id !== id);
     });
 
   const clearAll = () =>
     setFiles((list) => {
-      for (const f of list) if (f.previewUrl) URL.revokeObjectURL(f.previewUrl);
+      for (const f of list) releaseItem(f);
       return [];
     });
 
-  const loadExample = async (ex: (typeof EXAMPLES)[number]) => {
-    const { default: url } = await ex.load();
-    await addFiles([new File([dataUrlToBytes(url) as Uint8Array<ArrayBuffer>], ex.name, { type: ex.type })]);
+  const loadExample = (ex: Example) => {
+    exampleFile(ex)
+      .then((f) => addFiles([f]))
+      .catch((e) => console.error(e));
   };
 
-  const readyCount = files.filter((f) => f.status === 'ready').length;
+  const n = cleanable.length;
+  const reading = files.some((f) => f.status === 'reading');
+  const mainHow: How = share ? 'share' : 'download';
+  // Once every file has its clean copy, these buttons only hand it over again.
+  const done = n > 0 && cleanable.every((f) => currentOutput(f, options));
+  const downloadLabel = done ? (n === 1 ? t.file.download : t.batch.zip) : t.batch.cleanAll(n);
+  const shareLabel = done ? t.batch.shareDone(n) : t.batch.shareAll(n);
 
   return (
     <div class="app">
       <header class="top">
-        <a class="brand" href="./" aria-label={t.app.name}>
+        <a
+          class="brand"
+          href="./"
+          onClick={(e) => {
+            // Back to the home page without reloading it.
+            e.preventDefault();
+            clearAll();
+            window.scrollTo({ top: 0 });
+          }}
+        >
           <Logo />
           <span>{t.app.name}</span>
         </a>
-        <span class="offline-badge" title={t.app.privacyDetail}>
-          <IconWifiOff size={16} />
-          {t.app.privacy.split('.')[0]}
-        </span>
-        {REPO_URL && (
-          <a class="top-link" href={REPO_URL} target="_blank" rel="noopener noreferrer">
-            {t.app.source}
-          </a>
-        )}
+        <div class="top-tools">
+          <ThemeSwitch value={theme} onChange={changeTheme} />
+          <LangSwitch value={lang} onChange={changeLang} />
+          {REPO_URL && (
+            <a class="top-link" href={REPO_URL} target="_blank" rel="noopener noreferrer" title={t.app.source}>
+              <IconCode size={18} />
+              <span>{t.app.source}</span>
+            </a>
+          )}
+        </div>
       </header>
 
-      <main>
-        {!files.length && (
-          <section class="hero">
-            <h1>{t.app.tagline}</h1>
-            <p class="lead">{t.app.intro}</p>
-          </section>
-        )}
-
-        <DropZone compact={files.length > 0} onFiles={(l) => void addFiles(l)} />
-
-        {!files.length && (
+      <main class={hasFiles ? 'workspace' : 'home'}>
+        {!hasFiles ? (
+          <Home onFiles={(l) => void addFiles(l)} onExample={loadExample} />
+        ) : (
           <>
-            <div class="examples">
-              <span>{t.drop.examples}</span>
-              {EXAMPLES.map((ex) => (
-                <button key={ex.name} type="button" class="btn ghost small" onClick={() => void loadExample(ex)}>
-                  {ex.label}
+            <h1 class="sr-only" ref={heading} tabIndex={-1}>
+              {t.app.tagline}
+            </h1>
+            <aside class="side">
+              <div class="desk-only">
+                <AddButton onFiles={(l) => void addFiles(l)} />
+              </div>
+              <PresetPicker preset={preset} onPreset={setPreset} custom={custom} onCustom={setCustom} neutral={neutral} onNeutral={setNeutral} />
+              {n > 1 && (
+                <div class="batch desk-only">
+                  <button type="button" class="btn primary" disabled={busy || reading} onClick={() => cleanAll('download')}>
+                    <IconDownload size={18} />
+                    {busy ? t.batch.working : downloadLabel}
+                  </button>
+                  {canShareFiles && (
+                    <button type="button" class="btn" disabled={busy || reading} onClick={() => cleanAll('share')}>
+                      <IconShare size={18} />
+                      {shareLabel}
+                    </button>
+                  )}
+                  {t.batch.cleanable(n, files.length) && <p class="muted small">{t.batch.cleanable(n, files.length)}</p>}
+                </div>
+              )}
+            </aside>
+
+            <section class={n === 1 ? 'list single' : 'list'} aria-labelledby="files-title" aria-busy={reading}>
+              <div class="list-head">
+                <h2 id="files-title">
+                  {t.batch.title} <span class="count">{files.length}</span>
+                </h2>
+                <button type="button" class="btn ghost small" onClick={clearAll}>
+                  {t.batch.clear}
                 </button>
-              ))}
+              </div>
+              <ul class="files">
+                {files.map((f) => (
+                  <FileCard
+                    key={f.id}
+                    item={f}
+                    index={numbers.get(f.id) ?? 1}
+                    options={options}
+                    neutral={neutral}
+                    busy={busy}
+                    share={share}
+                    onClean={cleanOne}
+                    onRemove={remove}
+                  />
+                ))}
+              </ul>
+            </section>
+
+            <div class="action-bar mobile-only">
+              {n > 0 ? (
+                <>
+                  <AddButton onFiles={(l) => void addFiles(l)} iconOnly />
+                  <button type="button" class="btn primary" disabled={busy || reading} onClick={() => cleanAll(mainHow)}>
+                    {mainHow === 'share' ? <IconShare size={18} /> : <IconDownload size={18} />}
+                    {busy ? t.batch.working : mainHow === 'share' ? shareLabel : downloadLabel}
+                  </button>
+                </>
+              ) : (
+                <AddButton onFiles={(l) => void addFiles(l)} />
+              )}
             </div>
-            <ul class="features">
-              {t.features.map((f, i) => {
-                const Icon = FEATURE_ICONS[i];
-                return (
-                  <li key={f.title}>
-                    <Icon size={22} />
-                    <strong>{f.title}</strong>
-                    {f.body}
-                  </li>
-                );
-              })}
-            </ul>
-            <p class="privacy-note">
-              <IconLock size={18} />
-              <span>
-                <strong>{t.app.privacy}</strong> {t.app.privacyDetail}
-              </span>
-            </p>
           </>
         )}
-
-        {files.length > 0 && <PresetPicker preset={preset} onPreset={setPreset} custom={custom} onCustom={setCustom} />}
-
-        {files.length > 1 && (
-          <div class="batch">
-            <span class="muted">{t.batch.summary(files.length)}</span>
-            <button type="button" class="btn primary" disabled={busy || !readyCount} onClick={() => void cleanAll()}>
-              <IconDownload size={18} />
-              {busy ? t.batch.working : t.batch.cleanAll}
-            </button>
-            <button type="button" class="btn ghost" onClick={clearAll}>
-              {t.batch.clear}
+        {notice && (
+          <div class="notice" role="alert">
+            <span>{notice}</span>
+            <button type="button" class="icon-btn" aria-label={t.app.close} onClick={() => setNotice(undefined)}>
+              <IconX size={16} />
             </button>
           </div>
         )}
-
-        <ul class="files" aria-live="polite">
-          {files.map((f) => (
-            <FileCard key={f.id} item={f} options={options} busy={busy} onClean={download} onDownload={download} onRemove={remove} />
-          ))}
-        </ul>
       </main>
 
       <footer class="foot">
         <p>{t.footer.limits}</p>
         <p class="muted">
-          {t.footer.license} {t.footer.noTracking}
+          {t.footer.license}
           {REPO_URL && (
             <>
               {' '}

@@ -1,6 +1,7 @@
 // Shared types for the analysis and cleaning engine.
 
-export type Format = 'jpeg' | 'png' | 'webp';
+/** Formats Lookr can clean. Any other file can still be inspected (see `inspectOther`). */
+export type Format = 'jpeg' | 'png' | 'webp' | 'gif' | 'svg' | 'heic' | 'avif' | 'mp4' | 'mov';
 
 /**
  * What a piece of metadata is about. The cleaning options remove metadata by kind.
@@ -78,7 +79,29 @@ export type Group =
   | 'JPEG'
   | 'PNG'
   | 'WebP'
-  | 'ICC';
+  | 'GIF'
+  | 'SVG'
+  | 'HEIF'
+  | 'MP4'
+  | 'QuickTime'
+  | 'ICC'
+  // Files that are only inspected:
+  | 'PDF'
+  | 'Office'
+  | 'OpenDocument'
+  | 'EPUB'
+  | 'ZIP'
+  | 'ID3'
+  | 'Vorbis'
+  | 'FLAC'
+  | 'RIFF'
+  | 'AIFF'
+  | 'Matroska'
+  | 'Email'
+  | 'HTML'
+  | 'GZIP'
+  | 'TAR'
+  | 'File';
 
 export interface Preview {
   mime: string;
@@ -183,11 +206,11 @@ export interface Analysis {
   location?: { lat: number; lon: number };
   /** Format-specific parsed structure, used by `clean`. */
   internal: unknown;
-  /** Original bytes. */
+  /** Original bytes (empty for a long video, which is read in parts: see `size`). */
   bytes: Uint8Array;
 }
 
-export type PresetId = 'privacy' | 'prompt' | 'everything' | 'custom';
+export type PresetId = 'privacy' | 'location' | 'prompt' | 'everything' | 'custom';
 
 export interface CleanOptions {
   /** Kinds to remove. `technical` is ignored. */
@@ -203,10 +226,15 @@ export type NoteCode =
   | 'tiff-thumbnail-dropped'
   | 'apple-idot-dropped'
   | 'iptc-digest-dropped'
+  | 'ai-label-skipped'
   | 'nothing-to-remove';
 
 export interface CleanResult {
+  /** The cleaned file. Empty for a video that is not in memory: see `parts`. */
   bytes: Uint8Array;
+  /** The cleaned file as pieces: new bytes, or ranges of the original file. */
+  parts: Array<Uint8Array | { from: number; to: number }>;
+  size: number;
   changed: boolean;
   removed: Field[];
   kept: Field[];

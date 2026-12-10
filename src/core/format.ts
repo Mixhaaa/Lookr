@@ -1,7 +1,8 @@
-// Interface implemented by each file format (JPEG, PNG, WebP).
+// Interface implemented by each file format (JPEG, PNG, WebP, GIF, SVG, HEIF, MP4…).
 
 import type { C2paDetails } from './c2pa';
-import type { Field, Format, WarningCode, WriteContext } from './types';
+import type { Patched } from './source';
+import type { Field, Format, Group, Kind, SecretMatch, WarningCode, WriteContext } from './types';
 
 export interface ParsedFile {
   format: Format;
@@ -13,8 +14,11 @@ export interface ParsedFile {
   location?: { lat: number; lon: number };
   /** EXIF orientation (1 = normal). */
   orientation: number;
-  /** Writes the file applying the decisions. Image data is copied byte for byte. */
-  write(ctx: WriteContext): Uint8Array;
+  /**
+   * Writes the file applying the decisions. Image data is copied byte for byte.
+   * Videos are described as pieces of the original file plus new bytes (`Patched`).
+   */
+  write(ctx: WriteContext): Uint8Array | Patched;
   /** The parts that define what the image looks like (pixels, color profile, animation). */
   essence(): Uint8Array[];
 }
@@ -27,4 +31,33 @@ export function anyRemoval(ctx: WriteContext): boolean {
   if (ctx.aiLabel) return true;
   for (const d of ctx.decisions.values()) if (d === 'remove') return true;
   return false;
+}
+
+/** Order used to pick the kind of a block that holds several kinds of data. */
+const KIND_ORDER: Kind[] = ['location', 'author', 'device', 'dates', 'ai-params', 'description', 'camera', 'software', 'thumbnail', 'hidden', 'other', 'ai-label'];
+
+export function strongestKind(kinds: Iterable<Kind>): Kind {
+  const set = new Set(kinds);
+  return KIND_ORDER.find((k) => set.has(k)) ?? 'other';
+}
+
+/** One field for a block that is kept or removed as a whole (XMP in a video, SVG metadata…). */
+export function compositeField(id: string, group: Group, key: string, where: string, parts: Field[], size?: number): Field {
+  const kinds = new Set(parts.map((p) => p.kind).filter((k) => k !== 'technical'));
+  if (!kinds.size) kinds.add('other');
+  const kind = strongestKind(kinds);
+  const secrets: SecretMatch[] = parts.flatMap((p) => p.secrets);
+  const ai = parts.find((p) => p.ai?.source === 'xmp-label')?.ai ?? parts.find((p) => p.ai)?.ai;
+  return {
+    id,
+    kind,
+    group,
+    key,
+    where,
+    value: parts.map((p) => `${p.key}: ${p.value}`).join('; '),
+    secrets,
+    size,
+    contains: kinds.size > 1 ? [...kinds].filter((k) => k !== kind) : undefined,
+    ai,
+  };
 }

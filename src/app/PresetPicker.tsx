@@ -2,16 +2,18 @@ import { REMOVABLE_KINDS, type CleanOptions, type Kind, type PresetId } from '..
 import { t } from '../i18n';
 import { KIND_ICONS } from './labels';
 
-const IDS: PresetId[] = ['privacy', 'prompt', 'everything', 'custom'];
+const IDS: PresetId[] = ['privacy', 'location', 'prompt', 'everything', 'custom'];
 
 interface Props {
   preset: PresetId;
   onPreset: (id: PresetId) => void;
   custom: CleanOptions;
   onCustom: (o: CleanOptions) => void;
+  neutral: boolean;
+  onNeutral: (on: boolean) => void;
 }
 
-export function PresetPicker({ preset, onPreset, custom, onCustom }: Props) {
+export function PresetPicker({ preset, onPreset, custom, onCustom, neutral, onNeutral }: Props) {
   const toggle = (k: Kind, on: boolean) => {
     const remove = on ? [...custom.remove, k] : custom.remove.filter((x) => x !== k);
     onCustom({ ...custom, remove: REMOVABLE_KINDS.filter((x) => remove.includes(x)) });
@@ -54,6 +56,13 @@ export function PresetPicker({ preset, onPreset, custom, onCustom }: Props) {
           </label>
         </div>
       )}
+      <label class="check-line">
+        <input type="checkbox" checked={neutral} onChange={(e) => onNeutral((e.currentTarget as HTMLInputElement).checked)} />
+        <span>
+          <b>{t.presets.names}</b>
+          <small>{t.presets.namesHint(`${t.names.image}-1.jpg`)}</small>
+        </span>
+      </label>
     </section>
   );
 }

@@ -4,3 +4,5 @@ coverage/
 *.log
 .DS_Store
 tests/fixtures/out/
+test-results/
+playwright-report/

@@ -2,46 +2,48 @@
 
 import { describe, expect, it } from 'vitest';
 import { analyze, clean, CorruptFileError, PRESETS, UnsupportedFormatError, verify, type Kind } from '../src/core';
-import { FIXTURE_NAMES, load, rng } from './helpers';
+import { analyzeBytes, FIXTURE_NAMES, load, rng } from './helpers';
 
 const PRESET_IDS = Object.keys(PRESETS) as Array<keyof typeof PRESETS>;
 
-/** Kinds that may remain after each preset. */
-const ALLOWED_AFTER: Record<keyof typeof PRESETS, Kind[] | null> = {
+/** Kinds that may remain after each preset, or the one kind that must be gone. */
+const ALLOWED_AFTER: Record<keyof typeof PRESETS, Kind[] | { gone: Kind }> = {
   privacy: ['technical', 'ai-label', 'c2pa'],
-  prompt: null, // everything except AI parameters
+  location: { gone: 'location' },
+  prompt: { gone: 'ai-params' },
   everything: ['technical'],
 };
 
 describe.each(FIXTURE_NAMES)('%s', (name) => {
   const bytes = load(name);
 
-  it.each(PRESET_IDS)('%s: image unchanged, nothing removed is left, cleaning again changes nothing', (preset) => {
-    const before = analyze(bytes);
+  it.each(PRESET_IDS)('%s: image unchanged, nothing removed is left, cleaning again changes nothing', async (preset) => {
+    const before = await analyzeBytes(bytes);
     const options = PRESETS[preset];
     const first = clean(before, options);
-    const after = analyze(first.bytes);
+    expect(first.bytes.length).toBe(first.size);
+    const after = await analyzeBytes(first.bytes);
 
     expect(verify(before, after)).toEqual({ imageIdentical: true, orientationKept: true });
     const allowed = ALLOWED_AFTER[preset];
     const left = after.fields.map((f) => f.kind);
-    if (allowed) expect(left.filter((k) => !allowed.includes(k))).toEqual([]);
-    else expect(left).not.toContain('ai-params');
+    if (Array.isArray(allowed)) expect(left.filter((k) => !allowed.includes(k))).toEqual([]);
+    else expect(left).not.toContain(allowed.gone);
     expect(after.fields.flatMap((f) => f.secrets).filter((s) => s.severity !== 'low')).toEqual([]);
 
     // Idempotent: the cleaned file has nothing more to remove with the same preset.
     expect(clean(after, options).changed).toBe(false);
   });
 
-  it('cleaning does not change the analysis it starts from', () => {
-    const a = analyze(bytes);
+  it('cleaning does not change the analysis it starts from', async () => {
+    const a = await analyzeBytes(bytes);
     const copy = a.bytes.slice();
     const runs = [...PRESET_IDS, ...PRESET_IDS].map((p) => clean(a, PRESETS[p]).bytes);
     expect(a.bytes).toEqual(copy);
     for (let i = 0; i < PRESET_IDS.length; i++) expect(runs[i + PRESET_IDS.length]).toEqual(runs[i]);
   });
 
-  it('survives truncated and corrupted copies', () => {
+  it('survives truncated and corrupted copies', async () => {
     const random = rng(name.length * 7919);
     const variants: Uint8Array[] = [];
     for (const cut of [0.05, 0.2, 0.5, 0.8, 0.95]) variants.push(bytes.slice(0, Math.floor(bytes.length * cut)));
@@ -58,7 +60,7 @@ describe.each(FIXTURE_NAMES)('%s', (name) => {
     for (const v of variants) {
       let a;
       try {
-        a = analyze(v);
+        a = await analyzeBytes(v);
       } catch (e) {
         expect(e instanceof CorruptFileError || e instanceof UnsupportedFormatError, String(e)).toBe(true);
         continue;
@@ -73,12 +75,12 @@ describe.each(FIXTURE_NAMES)('%s', (name) => {
 
 describe('formats', () => {
   it('rejects files it does not handle, naming the format', () => {
-    const gif = new TextEncoder().encode('GIF89a\x01\x00\x01\x00');
-    expect(() => analyze(gif)).toThrow(UnsupportedFormatError);
+    const pdf = new TextEncoder().encode('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n');
+    expect(() => analyze(pdf)).toThrow(UnsupportedFormatError);
     try {
-      analyze(gif);
+      analyze(pdf);
     } catch (e) {
-      expect((e as UnsupportedFormatError).detected).toBe('gif');
+      expect((e as UnsupportedFormatError).detected).toBe('pdf');
     }
     expect(() => analyze(new Uint8Array([1, 2, 3]))).toThrow(UnsupportedFormatError);
   });

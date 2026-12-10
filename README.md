@@ -1,30 +1,40 @@
 # Lookr
 
-**Mira qué revelan tus imágenes antes de compartirlas.**
+**Mira qué revelan tus archivos antes de compartirlos.**
 
-Lookr es una página web que inspecciona y limpia los metadatos de tus imágenes (JPEG, PNG y WebP). Te enseña lo que una foto o una imagen generada con IA lleva escondido (dónde se hizo, con qué dispositivo, quién la hizo, el prompt completo, el workflow de ComfyUI… e incluso claves de API) y lo quita **sin volver a comprimir la imagen**.
+Lookr es una página web que revisa y limpia los metadatos de tus fotos y vídeos (JPEG, PNG, WebP, GIF, SVG, HEIC, AVIF, MP4 y MOV). Te enseña lo que una foto o una imagen generada con IA lleva escondido (dónde se hizo, con qué dispositivo, quién la hizo, el prompt completo, el workflow de ComfyUI… e incluso claves de API) y lo quita **sin volver a comprimir la imagen ni el sonido**. De cualquier otro archivo (PDF, Word, Excel, audio, ZIP…) te dice qué es de verdad y qué revela, y cómo limpiarlo.
 
-Todo ocurre en tu navegador: tus imágenes no se suben a ningún sitio.
+Todo ocurre en tu navegador: tus archivos no se suben a ningún sitio. Está en español y en inglés, con tema claro y oscuro.
 
-![Lookr analizando una imagen de ComfyUI que lleva claves de API dentro](docs/screenshot.png)
+![Portada de Lookr: una foto de ejemplo con lo que revela (ubicación, cámara, autor, un comentario con una contraseña y un vídeo escondido)](docs/screenshot.png)
+
+<p align="center">
+  <img src="docs/mobile-keys.png" width="300" alt="Lookr en el móvil: una imagen de ComfyUI con cinco datos sensibles en sus metadatos, entre ellos claves de API">
+  &nbsp;
+  <img src="docs/mobile-clean.png" width="300" alt="Lookr en el móvil, en tema oscuro: la foto ya limpia, lista para compartir">
+</p>
 
 *[English summary below](#english-summary).*
 
 ## Qué hace
 
-- **Inspecciona** cada archivo y agrupa lo que encuentra: ubicación GPS (con enlace al mapa), dispositivo y números de serie, autor y contacto, fechas, programas e historial de edición, títulos y descripciones, ajustes de cámara, miniaturas incrustadas (que pueden mostrar la imagen antes de recortarla) y datos escondidos (por ejemplo, el vídeo de una «foto en movimiento»).
+- **Inspecciona** cada archivo y agrupa lo que encuentra: ubicación GPS (con enlace al mapa), dispositivo y números de serie, autor y contacto, fechas, programas e historial de edición, títulos y descripciones, ajustes de cámara, miniaturas incrustadas (que pueden mostrar la imagen antes de recortarla) y datos escondidos (por ejemplo, el vídeo de una «foto en movimiento»). Avisa también si el nombre del archivo revela la fecha.
 - **Reconoce los datos de IA**: parámetros de Stable Diffusion WebUI (A1111, Forge), prompts y workflows de ComfyUI, metadatos de InvokeAI, Fooocus, SwarmUI, Draw Things, NovelAI y Midjourney, la etiqueta estándar IPTC *Digital Source Type* y las **Content Credentials (C2PA)**: quién las firmó, con qué programa, qué acciones se hicieron y de qué archivos se partió.
 - **Encuentra claves y datos sensibles** dentro de los metadatos: claves de API de Google (Gemini), OpenAI, Anthropic, AWS; tokens de Hugging Face, Replicate, GitHub, Slack y Telegram; webhooks de Discord, JWT, claves privadas, contraseñas en workflows, enlaces privados de Drive o Dropbox, rutas con tu nombre de usuario, IPs de tu red y correos. En pantalla se muestran ocultas en parte.
-- **Limpia sin perder calidad**: los datos de la imagen se copian byte a byte y solo se reescriben los bloques de metadatos. Las animaciones de PNG (APNG) y WebP se conservan.
-- **Comprueba cada archivo limpio**: lo vuelve a analizar y verifica que los datos de la imagen y la orientación son idénticos a los del original.
-- **Varios archivos a la vez**, con descarga en un ZIP.
-- **Funciona sin conexión** y se puede instalar como app (PWA).
+- **Limpia sin perder calidad**: los datos de la imagen (y del sonido, en los vídeos) se copian byte a byte y solo se reescriben los bloques de metadatos. Las animaciones de GIF, PNG (APNG) y WebP se conservan. Los vídeos se leen por partes, así que no hace falta que quepan en memoria.
+- **Comprueba cada archivo limpio**: lo vuelve a analizar y verifica que la imagen, el sonido y la orientación son idénticos a los del original.
+- **Revisa cualquier otro archivo**, solo para leer: su tipo real (aunque la extensión engañe, o sea un programa disfrazado), autor, empresa, programas, fechas y comentarios de documentos PDF, Office y OpenDocument, macros y JavaScript de PDF, etiquetas y ubicación de audio y vídeo, el contenido de ZIP, TAR y GZIP (nombres, fechas, propietario, datos de macOS), y claves o rutas con tu nombre dentro del contenido (por ejemplo, en un `.env`). Explica cómo limpiarlo con el programa adecuado.
+- **Nombres neutros**: si lo eliges, las copias limpias se guardan como `foto-1.jpg`, `video-1.mp4`… en lugar de `IMG_20260501_102030.jpg`, que revela cuándo se hizo.
+- **Compartir en el móvil**: el botón principal abre la hoja de compartir del sistema (Guardar imagen, WhatsApp, Telegram…) con la copia limpia. En el ordenador, la descarga.
+- **Varios archivos a la vez**: se comparten todos juntos o se descargan en un ZIP (sin comprimir otra vez y con la misma fecha, 1 de enero de 1980, en todos: no dice nada de ti).
+- **Funciona sin conexión** y se puede instalar como app (PWA). En Android, una vez instalada, aparece en el menú «Compartir» de las demás apps.
 
 ## Modos
 
 | Modo | Quita | Mantiene |
 |---|---|---|
 | **Privacidad** (recomendado) | Ubicación, dispositivo, autor, fechas, programas, descripciones, miniaturas y datos ocultos | La etiqueta de IA y las Content Credentials que no contienen datos personales |
+| **Solo ubicación** | La ubicación (GPS, ciudad, país) | La cámara, los ajustes, las fechas y el autor (útil para fotógrafos) |
 | **Proteger mi prompt** | Prompt, parámetros y workflow de generación | Todo lo demás, incluida la etiqueta de IA |
 | **Quitar todo** | Todo lo que no hace falta para ver la imagen, también la etiqueta de IA y las Content Credentials | Perfil de color y orientación |
 | **Personalizado** | Los tipos de datos que elijas | El resto |
@@ -40,16 +50,18 @@ Las Content Credentials (C2PA) van firmadas, y cualquier cambio en el archivo in
 - No hay servidor: la página es estática (GitHub Pages) y todo el análisis ocurre en tu navegador.
 - La página lleva una política de seguridad (CSP) con `connect-src 'none'`: **el navegador le impide conectarse a cualquier sitio** (ni `fetch`, ni XHR, ni WebSocket, ni beacons). Puedes comprobarlo en la pestaña Red de las herramientas de desarrollo.
 - Sin cuentas, sin cookies, sin analíticas, sin publicidad y sin scripts ni fuentes de terceros.
-- El service worker solo guarda una copia de la propia página para que funcione sin conexión. Tus imágenes nunca pasan por él.
+- El service worker guarda una copia de la propia página para que funcione sin conexión. Tus archivos solo pasan por él cuando los compartes con Lookr desde otra app (Android): los deja en el almacenamiento del propio sitio, en tu dispositivo, hasta que la página los recoge y los borra.
+- Lo único que se guarda en el dispositivo son tus elecciones (tema, idioma, modo y nombres neutros).
 - El único enlace externo es «Ver en el mapa» (OpenStreetMap), y solo se abre si lo pulsas.
 
 ## Limitaciones
 
 - **No quita marcas de agua invisibles** (Google SynthID, las de OpenAI, Adobe…): están en los propios píxeles, no son metadatos, y Lookr nunca modifica los píxeles. Por lo mismo, los datos que NovelAI esconde en los píxeles se detectan y se avisa de ellos, pero no se quitan.
-- Formatos: JPEG, PNG y WebP. No admite HEIC/HEIF, AVIF, GIF, TIFF, RAW ni vídeo.
+- Limpia JPEG, PNG, WebP, GIF, SVG, HEIC/HEIF, AVIF, MP4 y MOV. Los demás archivos (TIFF, RAW, PDF, Office, audio, MKV…) solo se revisan.
 - Lee las Content Credentials pero **no comprueba su firma**.
 - La detección de claves se basa en patrones: puede no encontrar alguna o marcar algo que no lo es.
-- Los archivos de más de 200 MB no se procesan.
+- Las imágenes de más de 200 MB solo se revisan; los vídeos se limpian tengan el tamaño que tengan.
+- Compartir depende del navegador: si no acepta un tipo de archivo (en Android, Chrome no comparte por ejemplo los vídeos `.mov`), Lookr lo descarga.
 
 ## Aviso legal
 
@@ -57,7 +69,7 @@ En varios lugares (por ejemplo, la Unión Europea, China o algunos estados de EE
 
 ## Desarrollo
 
-Necesitas Node.js 22 o superior. Las pruebas que comparan los resultados con herramientas independientes usan Python 3 con Pillow e ImageMagick; si no están instalados, esas pruebas se saltan.
+Necesitas Node.js 22 o superior. Las pruebas que comparan los resultados con herramientas independientes usan Python 3 con Pillow, ImageMagick y ffmpeg; si no están instalados, esas pruebas se saltan.
 
 ```bash
 npm install
@@ -81,24 +93,35 @@ npm run build
 
 `npm run preview` sirve la carpeta `dist/` tal como quedará publicada (con la CSP y el service worker).
 
-Las imágenes de prueba de `tests/fixtures/generated/` se regeneran con `npm run fixtures`, que necesita `pip install -r scripts/requirements.txt`. Son imágenes sintéticas con datos inventados: ninguna clave es real.
+Las pruebas en el navegador (Playwright con Chromium, como ordenador y como móvil) compilan la web y comprueban la accesibilidad con axe en tema claro y oscuro, que no haya desplazamiento horizontal, el tamaño de las zonas táctiles y de la letra, el tema y el idioma, limpiar, compartir, el ZIP, los archivos compartidos desde otra app y el uso sin conexión:
+
+```bash
+npx playwright install chromium
+```
+
+```bash
+npm run e2e
+```
+
+Los archivos de prueba de `tests/fixtures/generated/` y los ejemplos de la portada (`src/examples/`) se regeneran con `npm run fixtures`, que necesita `pip install -r scripts/requirements.txt` y ffmpeg. Son archivos sintéticos con datos inventados (la foto de ejemplo es un dibujo hecho por el propio script): ninguna clave es real.
 
 ### Cómo está organizado
 
-- `src/core/`: la librería que lee y reescribe los formatos (JPEG, PNG, WebP, EXIF, XMP, IPTC/Photoshop, C2PA/JUMBF/CBOR) y detecta claves. TypeScript sin dependencias y sin acceso al DOM.
+- `src/core/`: la librería que lee y reescribe los formatos (JPEG, PNG, WebP, GIF, SVG, HEIF/AVIF, MP4/MOV, EXIF, XMP, IPTC/Photoshop, C2PA/JUMBF/CBOR), revisa los demás archivos (PDF, Office, OpenDocument, audio, Matroska, ZIP, TAR, GZIP, correo…) y detecta claves. TypeScript sin acceso al DOM; su única dependencia es fflate, para descomprimir.
 - `src/app/`: la interfaz, hecha con Preact.
-- `src/i18n/`: los textos de la interfaz (de momento, en español).
+- `src/i18n/`: los textos de la interfaz, en español (`es.ts`) e inglés (`en.ts`). Para añadir un idioma, copia uno, traduce los valores y añádelo en `index.ts`.
 - `src/sw.js`: el service worker; al compilar se completa con la lista de archivos de la web.
-- `tests/`: pruebas por cada imagen de ejemplo; propiedades que deben cumplirse en todos los modos (imagen idéntica, no queda nada que el modo debía quitar, limpiar dos veces da lo mismo); archivos truncados o dañados; y comparación de los resultados con Pillow e ImageMagick, para no depender solo del propio código.
-- `scripts/`: el generador de las imágenes de prueba y el comprobador con Pillow.
+- `tests/`: pruebas por cada archivo de ejemplo; propiedades que deben cumplirse en todos los modos (imagen idéntica, no queda nada que el modo debía quitar, limpiar dos veces da lo mismo); archivos truncados o dañados; y comparación de los resultados con Pillow, ImageMagick y ffmpeg, para no depender solo del propio código.
+- `e2e/`: las pruebas en el navegador.
+- `scripts/`: el generador de los archivos de prueba y los comprobadores con Pillow y ffmpeg.
 
 ## Publicar en GitHub Pages
 
 1. Sube el repositorio a GitHub, en la rama `main`.
 2. En **Settings → Pages**, en *Build and deployment*, elige **Source: GitHub Actions**.
-3. Cada push a `main` ejecuta las pruebas y, si pasan, publica la web en `https://<tu-usuario>.github.io/<repositorio>/`.
+3. Cada push a `main` ejecuta las pruebas (también las del navegador) y, si pasan, publica la web en `https://<tu-usuario>.github.io/<repositorio>/`.
 
-El flujo `ci.yml` ejecuta también las pruebas en cada pull request, incluidas las comparaciones con Pillow e ImageMagick.
+El flujo `ci.yml` ejecuta también las pruebas en cada pull request, incluidas las comparaciones con Pillow, ImageMagick y ffmpeg y las pruebas en el navegador.
 
 ## Licencia
 
@@ -108,16 +131,17 @@ El flujo `ci.yml` ejecuta también las pruebas en cada pull request, incluidas l
 
 ## English summary
 
-**Lookr** shows what your images reveal before you share them, and removes it without re-encoding. Everything runs in your browser: it is a static site whose Content Security Policy (`connect-src 'none'`) stops the page from connecting anywhere, and it works offline.
+**Lookr** shows what your files reveal before you share them, and removes it from photos and videos without re-encoding. Everything runs in your browser: it is a static site whose Content Security Policy (`connect-src 'none'`) stops the page from connecting anywhere, and it works offline. The interface is in Spanish and English, with light and dark themes.
 
-- Inspects JPEG, PNG and WebP files: EXIF (GPS, serial numbers, MakerNote, thumbnails), XMP, IPTC/Photoshop, PNG text chunks, data after the end of the image (motion photos) and C2PA Content Credentials.
+- Cleans JPEG, PNG, WebP, GIF, SVG, HEIC/HEIF, AVIF, MP4 and MOV: EXIF (GPS, serial numbers, MakerNote, thumbnails), XMP, IPTC/Photoshop, PNG text chunks, QuickTime/MP4 metadata, data after the end of the image (motion photos) and C2PA Content Credentials.
+- Inspects any other file, read only: its real type (even with a misleading extension), document metadata (PDF, Office, OpenDocument), macros, audio and video tags, archive contents and secrets inside the content, with advice on how to clean it.
 - Recognises AI metadata from Stable Diffusion WebUI, ComfyUI, InvokeAI, Fooocus, SwarmUI, Draw Things, NovelAI and Midjourney, the IPTC Digital Source Type label and C2PA manifests.
 - Finds secrets that leaked into metadata: Google, OpenAI and Anthropic API keys, Hugging Face tokens, Discord webhooks, file paths that contain your user name, and more.
 - Lossless cleaning: image data is copied byte for byte, animations are kept, and every output is re-analysed and checked against the original.
-- Modes: *Privacy* (default; keeps the AI label), *Protect my prompt*, *Remove everything* and *Custom*.
+- Modes: *Privacy* (default; keeps the AI label), *Location only*, *Protect my prompt*, *Remove everything* and *Custom*. Optional neutral file names (`photo-1.jpg`).
 - When a file has to change, its C2PA signature no longer holds, so Lookr removes the manifest and writes the standard IPTC AI label instead.
-- Batch processing with ZIP download, and an installable PWA.
+- On phones the main button opens the share sheet; batches are shared together or downloaded as a ZIP. Installable PWA that, on Android, receives files shared from other apps.
 
-To develop, run `npm install`, then `npm run dev`, `npm test` or `npm run build`. To deploy, choose "GitHub Actions" as the source in the repository's Pages settings: `deploy.yml` tests and publishes every push to `main`.
+To develop, run `npm install`, then `npm run dev`, `npm test`, `npm run e2e` (browser tests; run `npx playwright install chromium` first) or `npm run build`. To deploy, choose "GitHub Actions" as the source in the repository's Pages settings: `deploy.yml` tests and publishes every push to `main`.
 
-The interface is in Spanish for now; its strings live in `src/i18n/`. MIT licensed.
+The interface strings live in `src/i18n/` (`es.ts`, `en.ts`). MIT licensed.

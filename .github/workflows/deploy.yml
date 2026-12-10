@@ -31,9 +31,16 @@ jobs:
       # Never publish a build whose tests fail (the Pillow/ImageMagick checks run in CI).
       - run: npm run typecheck
       - run: npm test
+      # The site's address, for the link previews of social networks (they need absolute URLs).
+      - id: pages
+        uses: actions/configure-pages@v6
       - run: npm run build
         env:
           VITE_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          VITE_SITE_URL: ${{ steps.pages.outputs.base_url }}
+      # The browser tests of ci.yml, on the very build that is about to be published.
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
 
       - uses: actions/upload-pages-artifact@v5
         with:

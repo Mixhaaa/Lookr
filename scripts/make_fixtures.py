@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Generates the test images in tests/fixtures/generated/.
+"""Generates the test files in tests/fixtures/generated/.
 
-Requires Pillow. The C2PA samples also need the `cryptography` package.
+Requires Pillow (with AVIF support). The C2PA samples also need the `cryptography` package,
+and the HEIC and video samples need ffmpeg (with libx264 and libx265).
 The EXIF, IPTC, JUMBF and CBOR writers here are written independently from the
 TypeScript code, so the tests check the engine against a second implementation.
 
@@ -11,11 +12,14 @@ All names, keys and coordinates are fake.
 import hashlib
 import io
 import json
+import math
 import os
 import struct
+import subprocess
+import tempfile
 import uuid as uuidlib
 
-from PIL import Image, ImageCms, ImageDraw, PngImagePlugin
+from PIL import Image, ImageCms, ImageDraw, ImageFilter, PngImagePlugin
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'tests', 'fixtures', 'generated')
@@ -139,7 +143,7 @@ def ucs2(s):
     return s.encode('utf-16-le') + b'\0\0'
 
 
-def camera_exif(thumb, little=True, with_thumb=True):
+def camera_exif(thumb, little=True, with_thumb=True, size=(320, 240)):
     ifd0 = [
         (0x010F, ASCII, 'Canon'),
         (0x0110, ASCII, 'Canon EOS R6'),
@@ -170,8 +174,8 @@ def camera_exif(thumb, little=True, with_thumb=True):
         (0x9286, UNDEFINED, b'ASCII\0\0\0' + 'Contraseña del wifi: casa1234'.encode('latin-1')),
         (0xA000, UNDEFINED, b'0100'),
         (0xA001, SHORT, [1]),
-        (0xA002, LONG, [320]),
-        (0xA003, LONG, [240]),
+        (0xA002, LONG, [size[0]]),
+        (0xA003, LONG, [size[1]]),
         (0xA420, ASCII, '4a3b2c1d0e0f11223344556677889900'),
         (0xA430, ASCII, 'María López'),
         (0xA431, ASCII, '032021001234'),
@@ -450,13 +454,10 @@ def write(name, data):
     print(f'{name:28s} {len(data):8d} bytes')
 
 
-def make_camera_jpeg():
-    img = base_image(320, 240)
-    # The thumbnail shows the photo before it was cropped (a different picture).
-    original = base_image(400, 300, seed=3)
-    ImageDraw.Draw(original).text((20, 250), 'ANTES DEL RECORTE', fill=(255, 0, 0))
-    thumb = jpeg_bytes(original.resize((160, 120)))
-    exif = camera_exif(thumb, little=False)
+def camera_jpeg(img, original):
+    """A photo with GPS, serial numbers, author, a thumbnail of `original` and a hidden video."""
+    thumb = jpeg_bytes(original.resize((160, 120) if original.width >= original.height else (120, 160)))
+    exif = camera_exif(thumb, little=False, size=img.size)
     jpeg = jpeg_bytes(img, icc_profile=srgb_icc(), comment=b'Editado en el PC de MARIA-PC')
     jpeg = insert_after_soi(jpeg, [
         jpeg_segment(0xE1, b'Exif\0\0' + exif),
@@ -466,7 +467,15 @@ def make_camera_jpeg():
     ])
     # A "motion photo" video appended after the end of the image.
     video = struct.pack('>I', 24) + b'ftypmp42' + b'\0\0\0\0' + b'mp42isom' + bytes(range(256)) * 8
-    write('camera.jpg', jpeg + video)
+    return jpeg + video
+
+
+def make_camera_jpeg():
+    img = base_image(320, 240)
+    # The thumbnail shows the photo before it was cropped (a different picture).
+    original = base_image(400, 300, seed=3)
+    ImageDraw.Draw(original).text((20, 250), 'ANTES DEL RECORTE', fill=(255, 0, 0))
+    write('camera.jpg', camera_jpeg(img, original))
 
 
 def make_a1111_png():
@@ -620,6 +629,1153 @@ def make_c2pa_edit_webp():
     write('c2pa-edit.webp', bytes(data))
 
 
+# ---------------------------------------------------------------- GIF helpers
+
+def gif_screen_end(gif):
+    """Offset just after the logical screen descriptor and the global color table."""
+    packed = gif[10]
+    return 13 + (3 * 2 ** ((packed & 7) + 1) if packed & 0x80 else 0)
+
+
+def gif_sub_blocks(data):
+    out = b''.join(bytes([len(data[i:i + 255])]) + data[i:i + 255] for i in range(0, len(data), 255))
+    return out + b'\0'
+
+
+def gif_app(ident, payload):
+    assert len(ident) == 11
+    return b'\x21\xff\x0b' + ident + gif_sub_blocks(payload)
+
+
+def gif_xmp(packet):
+    # XMP spec part 3: raw packet followed by a 258-byte "magic trailer".
+    trailer = b'\x01' + bytes(range(255, -1, -1)) + b'\x00'
+    return b'\x21\xff\x0bXMP DataXMP' + packet + trailer
+
+
+def gif_comment(text):
+    return b'\x21\xfe' + gif_sub_blocks(text.encode('utf-8'))
+
+
+GIF_XMP = xmp_packet('''  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:exif="http://ns.adobe.com/exif/1.0/"
+    xmp:CreatorTool="Lookr Test GIF Maker 2.0"
+    xmp:CreateDate="2026-05-01T10:20:30+02:00"
+    exif:GPSLatitude="40,25.1298N"
+    exif:GPSLongitude="3,42.2100W">
+   <dc:creator><rdf:Seq><rdf:li>María López</rdf:li></rdf:Seq></dc:creator>
+  </rdf:Description>''')
+
+
+def make_animated_gif():
+    frames = []
+    for i in range(3):
+        img = Image.new('RGB', (120, 90), (240, 240, 240))
+        d = ImageDraw.Draw(img)
+        d.ellipse((10 + i * 30, 20, 50 + i * 30, 60), fill=(220, 40 + i * 60, 60))
+        d.rectangle((0, 75, 119, 89), fill=(30, 90, 200))
+        frames.append(img.convert('P', palette=Image.ADAPTIVE, colors=16))
+    buf = io.BytesIO()
+    frames[0].save(buf, 'GIF', save_all=True, append_images=frames[1:], duration=[120, 80, 200], loop=0,
+                   comment=b'Created with Lookr Test GIF Maker 2.0', optimize=False)
+    gif = buf.getvalue()
+    pos = gif_screen_end(gif)
+    ps = photoshop_app13()[len(b'Photoshop 3.0\0'):]
+    # A tiny ZIP after the end of the GIF ("GIFAR"-style polyglot).
+    zbuf = io.BytesIO()
+    import zipfile
+    with zipfile.ZipFile(zbuf, 'w') as z:
+        z.writestr(zipfile.ZipInfo('notas.txt', (2026, 5, 1, 10, 20, 30)), 'clave del portátil: 1234')
+    extra = [
+        gif_xmp(GIF_XMP),
+        gif_app(b'MGK8BIM0000', ps),
+        gif_app(b'LOOKRTST1.0', ('token=' + FAKE_HF_TOKEN).encode()),
+        gif_comment('Para el cumpleaños de Lucía, en casa de María'),
+    ]
+    assert gif.endswith(b'\x3b')
+    write('animated.gif', gif[:pos] + b''.join(extra) + gif[pos:] + zbuf.getvalue())
+
+
+def make_ai_gif87a():
+    img = base_image(64, 48, seed=3).convert('P', palette=Image.ADAPTIVE, colors=32)
+    buf = io.BytesIO()
+    img.save(buf, 'GIF')
+    gif = buf.getvalue()
+    assert gif[:6] == b'GIF87a', gif[:6]
+    params = ('a cat astronaut floating in space, 8k\n'
+              'Negative prompt: blurry, lowres\n'
+              'Steps: 20, Sampler: Euler a, CFG scale: 7, Seed: 1234, Size: 64x48, Model: sdxl_base_1.0')
+    pos = gif_screen_end(gif)
+    # Comments are a GIF89a feature; some programs add them without changing the version.
+    write('ai-87a.gif', gif[:pos] + gif_comment(params) + gif[pos:])
+
+
+# ---------------------------------------------------------------- SVG
+
+def data_uri(mime, data):
+    import base64
+    return f'data:{mime};base64,' + base64.b64encode(data).decode('ascii')
+
+
+def make_inkscape_svg():
+    photo = jpeg_bytes(base_image(48, 32, seed=5), exif=b'Exif\0\0' + camera_exif(None, with_thumb=False))
+    svg = f'''<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="200"
+   height="120"
+   viewBox="0 0 200 120"
+   version="1.1"
+   id="svg1"
+   inkscape:version="1.3.2 (091e20e, 2023-11-25)"
+   sodipodi:docname="logo-cliente-secreto.svg"
+   inkscape:export-filename="/home/maria/Documentos/clientes/logo.png"
+   inkscape:export-xdpi="96"
+   inkscape:export-ydpi="96"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg"
+   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+   xmlns:cc="http://creativecommons.org/ns#"
+   xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <title
+     id="title1">Logo de la empresa</title>
+  <desc
+     id="desc1">Boceto para el cliente de María</desc>
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     inkscape:zoom="2.5"
+     inkscape:cx="100"
+     inkscape:cy="60"
+     inkscape:window-width="1920"
+     inkscape:window-height="1011"
+     inkscape:current-layer="layer1" />
+  <defs
+     id="defs1">
+    <inkscape:perspective
+       sodipodi:type="inkscape:persp3d"
+       inkscape:vp_x="0 : 60 : 1"
+       inkscape:vp_y="0 : 1000 : 0"
+       inkscape:vp_z="200 : 60 : 1"
+       inkscape:persp3d-origin="100 : 40 : 1"
+       id="perspective1" />
+    <linearGradient
+       id="grad1"
+       inkscape:collect="always">
+      <stop offset="0" style="stop-color:#0e7a69" />
+      <stop offset="1" style="stop-color:#6b46c1" />
+    </linearGradient>
+  </defs>
+  <metadata
+     id="metadata1">
+    <rdf:RDF>
+      <cc:Work
+         rdf:about="">
+        <dc:format>image/svg+xml</dc:format>
+        <dc:type
+           rdf:resource="http://purl.org/dc/dcmitype/StillImage" />
+        <dc:title>Logo</dc:title>
+        <dc:creator>
+          <cc:Agent>
+            <dc:title>María López</dc:title>
+          </cc:Agent>
+        </dc:creator>
+        <dc:date>2026-05-01</dc:date>
+      </cc:Work>
+    </rdf:RDF>
+  </metadata>
+  <g
+     inkscape:label="Capa 1"
+     inkscape:groupmode="layer"
+     id="layer1">
+    <!-- TODO: quitar el nombre del cliente antes de enviarlo -->
+    <rect
+       style="fill:url(#grad1);stroke:none"
+       id="rect1"
+       width="180"
+       height="100"
+       x="10"
+       y="10"
+       rx="12" />
+    <path
+       style="fill:#ffffff"
+       d="m 40,90 30,-60 30,60 z"
+       id="path1"
+       sodipodi:nodetypes="cccc"
+       inkscape:connector-curvature="0" />
+    <image
+       width="48"
+       height="32"
+       x="130"
+       y="20"
+       preserveAspectRatio="none"
+       xlink:href="{data_uri('image/jpeg', photo)}"
+       id="image1" />
+    <text
+       xml:space="preserve"
+       style="font-size:12px;font-family:sans-serif;fill:#ffffff"
+       x="110"
+       y="95"
+       id="text1"><tspan
+         sodipodi:role="line"
+         id="tspan1"
+         x="110"
+         y="95">ACME</tspan></text>
+  </g>
+</svg>
+'''
+    write('inkscape.svg', svg.encode('utf-8'))
+
+
+def make_illustrator_svg():
+    import base64
+    pgf = base64.b64encode(b'%AI24_ZStandard_Data' + bytes(range(256)) * 4).decode()
+    xmp = xmp_packet('''  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmp:CreatorTool="Adobe Illustrator 28.0 (Macintosh)"
+    xmp:CreateDate="2026-05-01T10:20:30+02:00">
+   <dc:creator><rdf:Seq><rdf:li>María López</rdf:li></rdf:Seq></dc:creator>
+  </rdf:Description>''').decode('utf-8')
+    svg = f'''<?xml version="1.0" encoding="utf-8"?>
+<!-- Generator: Adobe Illustrator 28.0.0, SVG Export Plug-In . SVG Version: 6.00 Build 0)  -->
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+	<!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">
+	<!ENTITY ns_ai "http://ns.adobe.com/AdobeIllustrator/10.0/">
+	<!ENTITY ns_graphs "http://ns.adobe.com/Graphs/1.0/">
+	<!ENTITY ns_vars "http://ns.adobe.com/Variables/1.0/">
+	<!ENTITY ns_imrep "http://ns.adobe.com/ImageReplacement/1.0/">
+	<!ENTITY ns_sfw "http://ns.adobe.com/SaveForWeb/1.0/">
+	<!ENTITY ns_custom "http://ns.adobe.com/GenericCustomNamespace/1.0/">
+	<!ENTITY ns_adobe_xpath "http://ns.adobe.com/XPath/1.0/">
+]>
+<svg version="1.1" id="Capa_1" xmlns:x="&ns_extend;" xmlns:i="&ns_ai;" xmlns:graph="&ns_graphs;"
+	 xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px" width="160px"
+	 height="100px" viewBox="0 0 160 100" style="enable-background:new 0 0 160 100;" xml:space="preserve">
+<metadata>
+	<sfw  xmlns="&ns_sfw;">
+		<slices></slices>
+		<sliceSourceBounds  bottomLeftOrigin="true" height="100" width="160" x="0" y="0"></sliceSourceBounds>
+	</sfw>
+{xmp}
+</metadata>
+<switch>
+	<foreignObject requiredExtensions="&ns_ai;" x="0" y="0" width="1" height="1">
+		<i:aipgfRef  xlink:href="#adobe_illustrator_pgf">
+		</i:aipgfRef>
+	</foreignObject>
+	<g i:extraneous="self">
+		<rect x="10" y="10" style="fill:#E63946;" width="140" height="80"/>
+		<circle style="fill:#F1FAEE;" cx="80" cy="50" r="25"/>
+	</g>
+</switch>
+<i:aipgf  id="adobe_illustrator_pgf" i:pgfEncoding="zstd/base64" i:pgfVersion="24">
+	<![CDATA[{pgf}]]>
+</i:aipgf>
+</svg>
+'''
+    write('illustrator.svg', svg.encode('utf-8'))
+
+
+def make_sketch_svgz():
+    import gzip
+    svg = '''<?xml version="1.0" encoding="UTF-8"?>
+<svg width="24px" height="24px" viewBox="0 0 24 24" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:sketch="http://www.bohemiancoding.com/sketch/ns">
+    <!-- Generator: Sketch 99 (12345) - https://sketch.com -->
+    <title>icon/user</title>
+    <desc>Created with Sketch.</desc>
+    <g id="Page-1" stroke="none" stroke-width="1" fill="none" fill-rule="evenodd" sketch:type="MSPage">
+        <circle id="Oval" fill="#0E7A69" sketch:type="MSShapeGroup" cx="12" cy="8" r="4"></circle>
+        <path d="M4,20 C4,16 8,14 12,14 C16,14 20,16 20,20 Z" id="Path" fill="#0E7A69" sketch:type="MSShapeGroup"></path>
+    </g>
+</svg>
+'''
+    write('sketch.svgz', gzip.compress(svg.encode('utf-8'), mtime=0))
+
+
+# ---------------------------------------------------------------- ISO media: HEIF, AVIF, MP4, MOV
+
+BMFF_XMP_UUID = bytes.fromhex('be7acfcb97a942e89c71999491e3afac')
+BMFF_C2PA_UUID = bytes.fromhex('d8fec3d61b0e483c92975828877ec481')
+
+
+def box(typ, payload):
+    return struct.pack('>I', 8 + len(payload)) + typ + payload
+
+
+def full_box(typ, version, flags, payload):
+    return box(typ, bytes([version]) + flags.to_bytes(3, 'big') + payload)
+
+
+def iter_boxes(data, start, end):
+    o = start
+    while o + 8 <= end:
+        size, typ = struct.unpack('>I4s', data[o:o + 8])
+        hdr = 8
+        if size == 1:
+            size, = struct.unpack('>Q', data[o + 8:o + 16])
+            hdr = 16
+        elif size == 0:
+            size = end - o
+        yield typ, o, o + size, o + hdr
+        o += size
+
+
+def children(data, start, end):
+    return list(iter_boxes(data, start, end))
+
+
+def c2pa_bmff(jumbf):
+    """A C2PA manifest store in a top-level uuid box (C2PA embedding for BMFF files)."""
+    return box(b'uuid', BMFF_C2PA_UUID + b'\0\0\0\0' + b'manifest\0' + struct.pack('>Q', 0) + jumbf)
+
+
+def xmp_uuid(packet):
+    return box(b'uuid', BMFF_XMP_UUID + packet)
+
+
+def ffmpeg(*args):
+    subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', *args], check=True)
+
+
+def split_annexb(b):
+    """NAL units of an Annex B stream (split at 00 00 01 start codes)."""
+    starts = []
+    i = 0
+    while i + 3 <= len(b):
+        if b[i:i + 3] == b'\0\0\1':
+            starts.append(i + 3)
+            i += 3
+        else:
+            i += 1
+    nals = []
+    for k, s in enumerate(starts):
+        e = starts[k + 1] - 3 if k + 1 < len(starts) else len(b)
+        nals.append(b[s:e].rstrip(b'\0'))  # a NAL unit never ends in 0x00
+    return nals
+
+
+def unescape(b):
+    out = bytearray()
+    zeros = 0
+    for x in b:
+        if zeros >= 2 and x == 3:
+            zeros = 0
+            continue
+        out.append(x)
+        zeros = zeros + 1 if x == 0 else 0
+    return bytes(out)
+
+
+def nal_type(n):
+    return (n[0] >> 1) & 0x3F
+
+
+def hevc_still(img):
+    """Encodes one picture with x265; returns its NAL units (without the encoder-info SEI)."""
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, 'in.png')
+        out = os.path.join(d, 'out.hevc')
+        img.save(src)
+        ffmpeg('-i', src, '-frames:v', '1', '-c:v', 'libx265', '-pix_fmt', 'yuv420p',
+               '-x265-params', 'log-level=error:info=0:frame-threads=1:pools=none', '-f', 'hevc', out)
+        with open(out, 'rb') as f:
+            return [n for n in split_annexb(f.read()) if nal_type(n) not in (39, 40)]
+
+
+def hvcc(nals):
+    """HEVCDecoderConfigurationRecord built from the VPS, SPS and PPS."""
+    arrays = {t: [n for n in nals if nal_type(n) == t] for t in (32, 33, 34)}
+    ptl = unescape(arrays[33][0][2:])[1:13]  # general profile, tier and level of the SPS
+    out = bytes([1]) + ptl
+    out += struct.pack('>HBBBBH', 0xF000, 0xFC, 0xFD, 0xF8, 0xF8, 0)  # 4:2:0, 8 bits
+    out += bytes([0x0F, 3])  # one temporal layer, nested, 4-byte NAL lengths; 3 arrays
+    for t in (32, 33, 34):
+        out += bytes([0x80 | t]) + struct.pack('>H', len(arrays[t]))
+        for n in arrays[t]:
+            out += struct.pack('>H', len(n)) + n
+    return out
+
+
+def hevc_samples(nals):
+    return b''.join(struct.pack('>I', len(n)) + n for n in nals if nal_type(n) < 32)
+
+
+def infe(item_id, typ, name, content_type=None, flags=0):
+    payload = struct.pack('>HH', item_id, 0) + typ + name.encode() + b'\0'
+    if content_type:
+        payload += content_type.encode() + b'\0'
+    return full_box(b'infe', 2, flags, payload)
+
+
+def camera_manifest():
+    return manifest('Lookr Test Camera Co.', 'Lookr Camera Firmware', [
+        cbor_assertion('c2pa.actions.v2', {'actions': [{'action': 'c2pa.created', 'digitalSourceType': IPTC + 'digitalCapture'}]}),
+        json_assertion('stds.exif', {'@context': {'exif': 'http://ns.adobe.com/exif/1.0/'}, 'exif:GPSLatitude': '40,25.13N', 'exif:GPSLongitude': '3,42.21W'}),
+        cbor_assertion('c2pa.hash.bmff.v3', {'alg': 'sha256', 'hash': b'\x00' * 32, 'exclusions': []}),
+    ])
+
+
+def ai_video_manifest():
+    return manifest('Lookr Test AI Inc.', 'Lookr Test Video Generator', [
+        cbor_assertion('c2pa.actions.v2', {'actions': [
+            {'action': 'c2pa.created', 'digitalSourceType': IPTC + 'trainedAlgorithmicMedia', 'softwareAgent': {'name': 'Lookr Test Video Model'}},
+        ]}),
+        cbor_assertion('c2pa.hash.bmff.v3', {'alg': 'sha256', 'hash': b'\x00' * 32, 'exclusions': []}),
+    ])
+
+
+def make_heic():
+    """HEIC built box by box: rotated HEVC image, Exif, XMP, a thumbnail of another picture and C2PA before `meta`."""
+    main = hevc_still(base_image(128, 96, seed=11))
+    # The thumbnail shows a different picture (the photo before it was cropped).
+    before = base_image(128, 96, seed=12)
+    ImageDraw.Draw(before).text((10, 40), 'ANTES', fill=(255, 0, 0))
+    thumb = hevc_still(before.resize((64, 48)))
+    main_data = hevc_samples(main)
+    thumb_data = hevc_samples(thumb)
+    exif = struct.pack('>I', 6) + b'Exif\0\0' + camera_exif(None, little=False, with_thumb=False)
+
+    ipco = box(b'ipco', b''.join([
+        box(b'hvcC', hvcc(main)),
+        full_box(b'ispe', 0, 0, struct.pack('>II', 128, 96)),
+        box(b'hvcC', hvcc(thumb)),
+        full_box(b'ispe', 0, 0, struct.pack('>II', 64, 48)),
+        box(b'irot', b'\x01'),  # 90 degrees anticlockwise
+        box(b'colr', b'nclx' + struct.pack('>HHHB', 1, 13, 6, 0x80)),
+    ]))
+    ipma = full_box(b'ipma', 0, 0, struct.pack('>I', 2)
+                    + struct.pack('>HB', 1, 4) + bytes([0x81, 0x02, 0x85, 0x06])
+                    + struct.pack('>HB', 4, 2) + bytes([0x83, 0x04]))
+    iinf = full_box(b'iinf', 0, 0, struct.pack('>H', 4) + b''.join([
+        infe(1, b'hvc1', 'Image'),
+        infe(2, b'Exif', 'Exif'),
+        infe(3, b'mime', 'XMP', 'application/rdf+xml'),
+        infe(4, b'hvc1', 'Thumbnail'),
+    ]))
+    iref = full_box(b'iref', 0, 0, b''.join([
+        box(b'thmb', struct.pack('>HHH', 4, 1, 1)),
+        box(b'cdsc', struct.pack('>HHH', 2, 1, 1)),
+        box(b'cdsc', struct.pack('>HHH', 3, 1, 1)),
+    ]))
+    hdlr = full_box(b'hdlr', 0, 0, b'\0\0\0\0pict' + b'\0' * 12 + b'\0')
+    pitm = full_box(b'pitm', 0, 0, struct.pack('>H', 1))
+    dinf = box(b'dinf', full_box(b'dref', 0, 0, struct.pack('>I', 1) + full_box(b'url ', 0, 1, b'')))
+
+    def meta(locs):
+        iloc = bytes([0x44, 0x00]) + struct.pack('>H', len(locs))
+        for item_id, off, length in locs:
+            iloc += struct.pack('>HHHII', item_id, 0, 1, off, length)
+        return full_box(b'meta', 0, 0, hdlr + dinf + pitm + full_box(b'iloc', 0, 0, iloc) + iinf + iref + box(b'iprp', ipco + ipma))
+
+    ftyp = box(b'ftyp', b'heic' + struct.pack('>I', 0) + b'mif1heic')
+    c2pa = c2pa_bmff(store([camera_manifest()]))
+    blobs = [(1, main_data), (2, exif), (3, CAMERA_XMP), (4, thumb_data)]
+    start = len(ftyp) + len(c2pa) + len(meta([(i, 0, 0) for i, _ in blobs])) + 8
+    locs = []
+    for item_id, blob in blobs:
+        locs.append((item_id, start, len(blob)))
+        start += len(blob)
+    write('photo.heic', ftyp + c2pa + meta(locs) + box(b'mdat', b''.join(b for _, b in blobs)))
+
+
+def make_avif():
+    img = base_image(96, 64, seed=13)
+    buf = io.BytesIO()
+    img.save(buf, 'AVIF', quality=60, exif=b'Exif\0\0' + camera_exif(None, with_thumb=False), xmp=CAMERA_XMP)
+    write('photo.avif', buf.getvalue())
+
+    # An AI picture with Content Credentials (after the image data, so nothing moves) and the GPS of the phone.
+    buf = io.BytesIO()
+    base_image(96, 64, seed=14).save(buf, 'AVIF', quality=60, exif=b'Exif\0\0' + camera_exif(None, with_thumb=False))
+    m = manifest('Lookr Test AI Inc.', 'Lookr Test Generator', [
+        cbor_assertion('c2pa.actions.v2', {'actions': [
+            {'action': 'c2pa.created', 'digitalSourceType': IPTC + 'trainedAlgorithmicMedia', 'softwareAgent': {'name': 'Lookr Test Model'}},
+        ]}),
+    ])
+    write('c2pa-ai.avif', buf.getvalue() + c2pa_bmff(store([m])))
+
+
+VIDEO_XMP = xmp_packet('''  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xmpDM="http://ns.adobe.com/xmp/1.0/DynamicMedia/"
+    xmp:CreatorTool="Lookr Test Video Editor 2.0"
+    xmpDM:shotLocation="Casa de María, Madrid">
+   <dc:creator><rdf:Seq><rdf:li>María López</rdf:li></rdf:Seq></dc:creator>
+  </rdf:Description>''')
+
+
+def qt_string(typ, text):
+    """QuickTime user data text atom: size, language code, text."""
+    data = text.encode('utf-8')
+    return box(typ, struct.pack('>HH', len(data), 0x15C7) + data)
+
+
+def make_mp4():
+    """MP4 with iTunes tags, 3GPP location, dates, a GPS metadata track, XMP and C2PA."""
+    with tempfile.TemporaryDirectory() as d:
+        srt = os.path.join(d, 'gps.srt')
+        with open(srt, 'w') as f:
+            f.write('1\n00:00:00,000 --> 00:00:00,500\nGPS5 lat=40.41680 lon=-3.70380\n\n'
+                    '2\n00:00:00,500 --> 00:00:01,000\nGPS5 lat=40.41681 lon=-3.70381\n\n')
+        out = os.path.join(d, 'v.mp4')
+        ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
+               '-i', srt, '-t', '1', '-map', '0:v', '-map', '1:a', '-map', '2:s',
+               '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '10', '-threads', '1',
+               '-c:a', 'aac', '-b:a', '48k', '-c:s', 'mov_text',
+               '-metadata', 'title=Cumpleaños de Lucía', '-metadata', 'artist=María López',
+               '-metadata', 'comment=token ' + FAKE_HF_TOKEN, '-metadata', 'location=+40.4168-003.7038/',
+               '-metadata', 'creation_time=2026-05-01T10:20:30Z', '-metadata:s:s:0', 'handler_name=GoPro MET',
+               '-movflags', '+faststart', out)
+        with open(out, 'rb') as f:
+            data = bytearray(f.read())
+    # The subtitle track becomes a GoPro-style metadata track: only four-character codes change.
+    moov = next(x for x in children(data, 0, len(data)) if x[0] == b'moov')
+    for t, s, e, body in children(data, moov[3], moov[2]):
+        if t != b'trak':
+            continue
+        mdia = next(x for x in children(data, body, e) if x[0] == b'mdia')
+        hdlr = next(x for x in children(data, mdia[3], mdia[2]) if x[0] == b'hdlr')
+        if data[hdlr[3] + 8:hdlr[3] + 12] in (b'sbtl', b'text'):
+            data[hdlr[3] + 8:hdlr[3] + 12] = b'meta'
+            minf = next(x for x in children(data, mdia[3], mdia[2]) if x[0] == b'minf')
+            stbl = next(x for x in children(data, minf[3], minf[2]) if x[0] == b'stbl')
+            stsd = next(x for x in children(data, stbl[3], stbl[2]) if x[0] == b'stsd')
+            entry = stsd[3] + 8
+            data[entry + 4:entry + 8] = b'gpmd'
+    # XMP and Content Credentials after the media data, so that nothing moves.
+    write('video.mp4', bytes(data) + xmp_uuid(VIDEO_XMP) + c2pa_bmff(store([ai_video_manifest()])))
+
+
+def make_ai_prompt_mp4():
+    """A video whose comment holds the generation settings (no XMP, no C2PA): the AI label must be added."""
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, 'v.mp4')
+        ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=96x64:rate=5', '-t', '1', '-c:v', 'libx264', '-preset', 'ultrafast',
+               '-pix_fmt', 'yuv420p', '-threads', '1', '-metadata',
+               'comment=a cat astronaut floating in space\nNegative prompt: blurry\nSteps: 30, Sampler: DPM++ 2M Karras, CFG scale: 7, Seed: 1234567, Size: 96x64, Model: sd_xl_base_1.0',
+               '-metadata', 'encoder=', out)
+        with open(out, 'rb') as f:
+            write('ai-prompt.mp4', f.read())
+
+
+def make_mov():
+    """iPhone-style MOV: Apple keys in moov/meta, QuickTime strings, XMP_, hidden padding, data after the end."""
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, 'v.mov')
+        ffmpeg('-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
+               '-t', '1', '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+               '-g', '10', '-threads', '1', '-c:a', 'aac', '-b:a', '48k',
+               '-metadata', 'creation_time=2026-05-01T08:20:30Z', out)
+        with open(out, 'rb') as f:
+            data = f.read()
+    top = children(data, 0, len(data))
+    assert top[-1][0] == b'moov', 'moov must be last so that it can grow'
+    _, ms, me, mb = top[-1]
+    kids = children(data, mb, me)
+    # Apple writes its keys in moov/meta, a plain container (no version and flags).
+    keys = [
+        ('com.apple.quicktime.location.ISO6709', '+40.4168-003.7038+650.000/'),
+        ('com.apple.quicktime.make', 'Apple'),
+        ('com.apple.quicktime.model', 'iPhone 15 Pro'),
+        ('com.apple.quicktime.creationdate', '2026-05-01T10:20:30+0200'),
+        ('com.apple.quicktime.software', '17.4.1'),
+        ('com.apple.quicktime.content.identifier', '5F1C2D3E-AAAA-BBBB-CCCC-1234567890AB'),
+        ('com.android.capture.fps', '30.000'),
+    ]
+    keys_box = full_box(b'keys', 0, 0, struct.pack('>I', len(keys)) + b''.join(
+        struct.pack('>I', 8 + len(k)) + b'mdta' + k.encode() for k, _ in keys))
+    ilst = box(b'ilst', b''.join(
+        struct.pack('>I', 8 + 16 + len(v.encode())) + struct.pack('>I', i + 1)
+        + box(b'data', struct.pack('>II', 1, 0) + v.encode()) for i, (_, v) in enumerate(keys)))
+    apple_meta = box(b'meta', full_box(b'hdlr', 0, 0, b'\0\0\0\0mdta' + b'\0' * 12 + b'\0') + keys_box + ilst)
+    extra_udta = b''.join([
+        qt_string(b'\xa9xyz', '+40.4168-003.7038/'),
+        qt_string(b'\xa9mak', 'Apple'),
+        qt_string(b'\xa9mod', 'iPhone 15 Pro'),
+        box(b'XMP_', VIDEO_XMP),
+        box(b'free', b'serial=DNPX1234567;owner=maria\0\0\0\0'),
+    ])
+    out = b''
+    for t, s, e, body in kids:
+        if t == b'udta':
+            out += box(b'udta', data[body:e] + extra_udta)
+        else:
+            out += data[s:e]
+    out += apple_meta
+    trailing = b'PK\x03\x04' + b'notas.txt: la llave esta debajo del felpudo'
+    write('iphone.mov', data[:ms] + box(b'moov', out) + trailing)
+
+
+# ---------------------------------------------------------------- files that are only inspected
+
+OTHER = os.path.join(OUT, 'other')
+FAKE_OPENAI_KEY = 'sk-' + 'proj-' + 'FAKEkeyForLookrTests' + '0123456789' + 'abcdef'
+
+
+def write_other(name, data):
+    os.makedirs(OTHER, exist_ok=True)
+    with open(os.path.join(OTHER, name), 'wb') as f:
+        f.write(data)
+    print(f'other/{name:22s} {len(data):8d} bytes')
+
+
+def small_jpeg(seed=3, size=(48, 36)):
+    return jpeg_bytes(base_image(*size, seed=seed))
+
+
+def pdf_hex(text):
+    return b'<' + (b'\xfe\xff' + text.encode('utf-16-be')).hex().upper().encode() + b'>'
+
+
+def pdf_literal(text):
+    out = b'('
+    for ch in text.encode('latin-1'):
+        if ch in b'()\\':
+            out += b'\\' + bytes([ch])
+        elif ch >= 0x80:
+            out += b'\\%03o' % ch
+        else:
+            out += bytes([ch])
+    return out + b')'
+
+
+def make_pdf(javascript=True):
+    """A PDF with what PDFs usually reveal. Without `javascript`, it is the example the app offers."""
+    import zlib
+    jpeg = open(os.path.join(OUT, 'camera.jpg'), 'rb').read()
+    w, h = Image.open(io.BytesIO(jpeg)).size
+    xmp = xmp_packet('''  <rdf:Description rdf:about=""
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
+   <dc:creator><rdf:Seq><rdf:li>Mar\u00eda L\u00f3pez</rdf:li></rdf:Seq></dc:creator>
+   <xmp:CreatorTool>Microsoft\u00ae Word para Microsoft 365</xmp:CreatorTool>
+   <xmp:CreateDate>2026-05-01T10:20:30+02:00</xmp:CreateDate>
+   <pdf:Producer>Microsoft\u00ae Word para Microsoft 365</pdf:Producer>
+  </rdf:Description>''')
+    old_info = (b'12 0 obj << /Author (Luc\\355a G\\363mez) /Producer (Old Producer 1.0) /CreationDate (D:20250101090000Z) >> endobj')
+    objstm_body = b'12 0 ' + old_info[len(b'12 0 obj '):-len(b' endobj')]
+    first = len(b'12 0 ')
+    objstm = zlib.compress(objstm_body)
+    content = b'q 200 0 0 150 50 500 cm /Im1 Do Q'
+    objs = {
+        1: b'<< /Type /Catalog /Pages 2 0 R /Metadata 7 0 R /Names << /EmbeddedFiles << /Names [(notas.txt) 9 0 R] >> >> ' +
+           (b'/OpenAction << /S /JavaScript /JS (app.alert\\(1\\);) >> ' if javascript else b'') + b'>>',
+        2: b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        3: b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> /Annots [6 0 R] >>',
+        4: b'<< /Length %d >>\nstream\n' % len(content) + content + b'\nendstream',
+        5: b'<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n' % (w, h, len(jpeg)) + jpeg + b'\nendstream',
+        6: b'<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /T ' + pdf_literal('Juan P\u00e9rez') +
+           b' /Contents (Revisa C:\\\\Users\\\\maria\\\\Desktop\\\\factura.pdf) /M (D:20260502090000Z) >>',
+        7: b'<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n' % len(xmp) + xmp + b'\nendstream',
+        8: b'<< /Type /EmbeddedFile /Length 7 >>\nstream\nsecreto\nendstream',
+        9: b'<< /Type /Filespec /F (notas.txt) /UF (notas.txt) /EF << /F 8 0 R >> >>',
+        10: b'<< /Type /ObjStm /N 1 /First %d /Filter /FlateDecode /Length %d >>\nstream\n' % (first, len(objstm)) + objstm + b'\nendstream',
+        11: b'<< /Title ' + pdf_literal('Cumplea\u00f1os de Luc\u00eda') + b' /Author ' + pdf_hex('Mar\u00eda L\u00f3pez') +
+            b' /Creator (Microsoft\\256 Word para Microsoft 365) /Producer 13 0 R /CreationDate (D:20260501102030+02\'00\') '
+            b'/ModDate (D:20260502090000+02\'00\') /Company (Fotos Mar\\355a SL) >>',
+        13: b'(Microsoft\\256 Word para Microsoft 365)',
+    }
+    out = b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n'
+    offsets = {}
+    for n in sorted(objs):
+        offsets[n] = len(out)
+        out += b'%d 0 obj\n' % n + objs[n] + b'\nendobj\n'
+    xref = len(out)
+    size = max(objs) + 1
+    out += b'xref\n0 %d\n0000000000 65535 f \n' % size
+    for n in range(1, size):
+        out += b'%010d 00000 n \n' % offsets[n] if n in offsets else b'0000000000 65535 f \n'
+    out += b'trailer\n<< /Size %d /Root 1 0 R /Info 11 0 R >>\nstartxref\n%d\n%%%%EOF\n' % (size, xref)
+    return out
+
+
+def zip_bytes(files, comment=b'', stored_first=None):
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+        if stored_first:
+            z.writestr(zipfile.ZipInfo(stored_first[0], date_time=(2026, 5, 1, 10, 20, 30)), stored_first[1], compress_type=zipfile.ZIP_STORED)
+        for name, data in files.items():
+            info = zipfile.ZipInfo(name, date_time=(2026, 5, 1, 10, 20, 30) if 'Desktop' not in name else (2026, 5, 3, 18, 2, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, data.encode() if isinstance(data, str) else data)
+        z.comment = comment
+    return buf.getvalue()
+
+
+XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+CORE = XML + ('<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+              'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
+              'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>Cumplea\u00f1os de Luc\u00eda</dc:title>'
+              '<dc:creator>Mar\u00eda L\u00f3pez</dc:creator><cp:lastModifiedBy>Juan P\u00e9rez</cp:lastModifiedBy><cp:revision>7</cp:revision>'
+              '<dcterms:created xsi:type="dcterms:W3CDTF">2026-05-01T08:20:30Z</dcterms:created>'
+              '<dcterms:modified xsi:type="dcterms:W3CDTF">2026-05-02T07:00:00Z</dcterms:modified></cp:coreProperties>')
+
+
+def rels(*targets):
+    body = ''.join(f'<Relationship Id="rId{i + 1}" Type="{t}" Target="{target}"{mode}/>' for i, (t, target, mode) in enumerate(targets))
+    return XML + f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{body}</Relationships>'
+
+
+def make_docx():
+    camera = open(os.path.join(OUT, 'camera.jpg'), 'rb').read()
+    r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+    files = {
+        '[Content_Types].xml': XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        '_rels/.rels': rels((r + 'officeDocument', 'word/document.xml', ''),
+                            ('http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties', 'docProps/core.xml', ''),
+                            (r + 'extended-properties', 'docProps/app.xml', ''),
+                            ('http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail', 'docProps/thumbnail.jpeg', '')),
+        'word/document.xml': XML + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+        '<w:p><w:r><w:t>Fiesta el s\u00e1bado.</w:t></w:r></w:p>'
+        '<w:p><w:ins w:id="1" w:author="Juan P\u00e9rez" w:date="2026-05-02T09:00:00Z"><w:r><w:t>Trae la tarta.</w:t></w:r></w:ins></w:p>'
+        '</w:body></w:document>',
+        'word/_rels/document.xml.rels': rels((r + 'image', 'media/image1.jpeg', ''), (r + 'comments', 'comments.xml', ''), (r + 'settings', 'settings.xml', '')),
+        'word/comments.xml': XML + '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:comment w:id="0" w:author="Mar\u00eda L\u00f3pez" w:date="2026-05-01T10:30:00Z" w:initials="ML"><w:p><w:r><w:t>\u00bfSeguro?</w:t></w:r></w:p></w:comment>'
+        '<w:comment w:id="1" w:author="Mar\u00eda L\u00f3pez" w:date="2026-05-01T10:31:00Z" w:initials="ML"><w:p><w:r><w:t>Vale.</w:t></w:r></w:p></w:comment></w:comments>',
+        'word/people.xml': XML + '<w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">'
+        '<w15:person w15:author="Mar\u00eda L\u00f3pez"><w15:presenceInfo w15:providerId="AD" w15:userId="S::maria.lopez@empresa.invalid::5f1c2d3e-aaaa-bbbb-cccc-1234567890ab"/></w15:person></w15:people>',
+        'word/settings.xml': XML + '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:attachedTemplate r:id="rId1"/></w:settings>',
+        'word/_rels/settings.xml.rels': rels((r + 'attachedTemplate', 'file:///C:\\Users\\maria\\AppData\\Roaming\\Microsoft\\Templates\\Normal.dotm', ' TargetMode="External"')),
+        'word/media/image1.jpeg': camera,
+        'docProps/core.xml': CORE,
+        'docProps/app.xml': XML + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" '
+        'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><Template>Normal.dotm</Template><TotalTime>42</TotalTime>'
+        '<Pages>1</Pages><Words>6</Words><Application>Microsoft Office Word</Application><Company>Fotos Mar\u00eda SL</Company><AppVersion>16.0000</AppVersion></Properties>',
+        'docProps/custom.xml': XML + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" '
+        'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+        '<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Cliente"><vt:lpwstr>Luc\u00eda G\u00f3mez</vt:lpwstr></property></Properties>',
+        'docProps/thumbnail.jpeg': small_jpeg(),
+    }
+    write_other('report.docx', zip_bytes(files))
+
+
+def make_xlsm():
+    files = {
+        '[Content_Types].xml': XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>',
+        'xl/workbook.xml': XML + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x15ac="http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac">'
+        '<mc:AlternateContent><mc:Choice Requires="x15"><x15ac:absPath url="C:\\Users\\maria\\Documents\\Presupuestos\\"/></mc:Choice></mc:AlternateContent>'
+        '<sheets><sheet name="Gastos" sheetId="1"/></sheets></workbook>',
+        'xl/sharedStrings.xml': XML + '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Clave de mapas</t></si>'
+        f'<si><t>{FAKE_GOOGLE_KEY}</t></si></sst>',
+        'xl/comments1.xml': XML + '<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>Mar\u00eda L\u00f3pez</author></authors>'
+        '<commentList><comment ref="A1" authorId="0"><text><t>Revisar</t></text></comment></commentList></comments>',
+        'xl/persons/person.xml': XML + '<personList xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">'
+        '<person displayName="Mar\u00eda L\u00f3pez" id="{5F1C2D3E-AAAA-BBBB-CCCC-1234567890AB}" userId="maria.lopez@empresa.invalid" providerId="AD"/></personList>',
+        'xl/externalLinks/_rels/externalLink1.xml.rels': rels(('http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath',
+                                                             'file:///C:\\Users\\maria\\Documents\\Ventas%202026.xlsx', ' TargetMode="External"')),
+        'xl/vbaProject.bin': b'\xd0\xcf\x11\xe0' + b'\0' * 60,
+        'docProps/core.xml': CORE,
+    }
+    write_other('budget.xlsm', zip_bytes(files))
+
+
+def make_odt():
+    files = {
+        'META-INF/manifest.xml': XML + '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"/>',
+        'meta.xml': XML + '<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3"><office:meta>'
+        '<meta:initial-creator>Mar\u00eda L\u00f3pez</meta:initial-creator><dc:creator>Juan P\u00e9rez</dc:creator>'
+        '<meta:creation-date>2026-05-01T10:20:30.123</meta:creation-date><dc:date>2026-05-02T09:00:00</dc:date>'
+        '<meta:printed-by>Mar\u00eda L\u00f3pez</meta:printed-by><meta:editing-cycles>5</meta:editing-cycles><meta:editing-duration>PT42M</meta:editing-duration>'
+        '<meta:generator>LibreOffice/24.8.2.1$Linux_X86_64 LibreOffice_project/0f794b6e29741098670a3b95d60478a65d05ef13</meta:generator>'
+        '<meta:template xlink:type="simple" xlink:actuate="onRequest" xlink:title="Carta" xlink:href="file:///home/maria/Plantillas/Carta.ott"/>'
+        '<meta:user-defined meta:name="Cliente">Luc\u00eda G\u00f3mez</meta:user-defined></office:meta></office:document-meta>',
+        'content.xml': XML + '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><office:body><office:text>'
+        '<text:p>Hola<office:annotation><dc:creator>Mar\u00eda L\u00f3pez</dc:creator><dc:date>2026-05-01T10:30:00</dc:date><text:p>Revisar</text:p></office:annotation></text:p>'
+        '<text:tracked-changes><text:changed-region text:id="ct1"><text:insertion><office:change-info><dc:creator>Juan P\u00e9rez</dc:creator>'
+        '<dc:date>2026-05-02T09:00:00</dc:date></office:change-info></text:insertion></text:changed-region></text:tracked-changes>'
+        '</office:text></office:body></office:document-content>',
+        'Basic/Standard/Module1.xml': XML + '<script:module xmlns:script="http://openoffice.org/2000/script" script:name="Module1">Sub Main\nEnd Sub</script:module>',
+        'Thumbnails/thumbnail.png': png_bytes_small(),
+    }
+    write_other('notes.odt', zip_bytes(files, stored_first=('mimetype', b'application/vnd.oasis.opendocument.text')))
+
+
+def png_bytes_small():
+    buf = io.BytesIO()
+    base_image(40, 30, seed=5).save(buf, 'PNG')
+    return buf.getvalue()
+
+
+def make_archive_zip():
+    camera = open(os.path.join(OUT, 'camera.jpg'), 'rb').read()
+    apple_double = (b'\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        \x00\x02' + b'\0' * 40 + b'ATTR' +
+                    b'com.apple.quarantine\x000081;6655a1b2;Safari;' + b'\0' * 8 +
+                    b'com.apple.metadata:kMDItemWhereFroms\x00bplist00\xa2\x01\x02_\x10'
+                    b'https://drive.google.com/file/d/FAKEfileIdForLookrTests123/view')
+    files = {
+        'Users/maria/Desktop/fotos/IMG_2041.jpg': camera,
+        '__MACOSX/Users/maria/Desktop/fotos/._IMG_2041.jpg': apple_double,
+        'Users/maria/Desktop/.DS_Store': b'\0\0\0\1Bud1' + b'\0' * 32 + 'IMG_2041.jpg'.encode('utf-16-be'),
+        'proyecto/.env': f'ANTHROPIC_API_KEY={FAKE_ANTHROPIC_KEY}\nDEBUG=1\n',
+        'proyecto/notas.txt': 'Copia en /home/maria/backups\n',
+    }
+    write_other('archive.zip', zip_bytes(files, comment='Fotos del cumplea\u00f1os de Mar\u00eda'.encode()))
+
+
+def id3_frame(fid, data):
+    return fid.encode() + struct.pack('>I', len(data)) + b'\0\0' + data
+
+
+def id3_text(fid, text):
+    return id3_frame(fid, b'\x01\xff\xfe' + text.encode('utf-16-le'))
+
+
+def syncsafe(n):
+    return bytes([(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127])
+
+
+def make_mp3():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, 'a.mp3')
+        ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.5', '-c:a', 'libmp3lame', '-b:a', '32k',
+               '-id3v2_version', '0', '-write_id3v1', '0', '-write_xing', '0', '-map_metadata', '-1', path)
+        audio = open(path, 'rb').read()
+    frames = b''.join([
+        id3_text('TIT2', 'Cumplea\u00f1os de Luc\u00eda'),
+        id3_text('TPE1', 'Mar\u00eda L\u00f3pez'),
+        id3_text('TALB', 'Grabaciones caseras'),
+        id3_text('TYER', '2026'),
+        id3_text('TSSE', 'Lavf60.16.100'),
+        id3_frame('COMM', b'\x01spa\xff\xfe\0\0' + ('token ' + FAKE_HF_TOKEN).encode('utf-16-le')),
+        id3_frame('TXXX', b'\x01\xff\xfeL\0u\0g\0a\0r\0\0\0\xff\xfe' + 'Casa de Mar\u00eda, Madrid'.encode('utf-16-le')),
+        id3_frame('APIC', b'\x00image/jpeg\x00\x03\x00' + small_jpeg(seed=9)),
+        id3_frame('PRIV', b'WM/MediaClassPrimaryID\x00' + bytes(range(16))),
+        id3_frame('POPM', b'maria.lopez@fotos-maria.invalid\x00\xff\x00\x00\x00\x04'),
+    ])
+    padding = b'\0' * 64
+    tag = b'ID3\x03\x00\x00' + syncsafe(len(frames) + len(padding)) + frames + padding
+
+    def field(text, n):
+        return text.encode('latin-1')[:n].ljust(n, b'\0')
+    v1 = b'TAG' + field('Cumplea\u00f1os de Luc\u00eda', 30) + field('Mar\u00eda L\u00f3pez', 30) + field('Grabaciones caseras', 30) + b'2026' + field('Para Luc\u00eda', 28) + b'\0\x01\x0c'
+    write_other('song.mp3', tag + audio + v1)
+
+
+def make_tagged_audio():
+    with tempfile.TemporaryDirectory() as tmp:
+        cover = os.path.join(tmp, 'cover.jpg')
+        with open(cover, 'wb') as f:
+            f.write(small_jpeg(seed=11))
+        meta = ['-metadata', 'title=Cumplea\u00f1os de Luc\u00eda', '-metadata', 'artist=Mar\u00eda L\u00f3pez',
+                '-metadata', 'comment=Grabado en casa de Mar\u00eda', '-metadata', 'date=2026-05-01']
+        out = os.path.join(tmp, 'audio.flac')
+        ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.3', '-i', cover, '-map', '0:a', '-map', '1:v', '-c:a', 'flac',
+               '-c:v', 'copy', '-disposition:v', 'attached_pic', *meta, '-metadata', 'location=+40.4168-003.7038/', out)
+        write_other('audio.flac', open(out, 'rb').read())
+        out = os.path.join(tmp, 'voice.ogg')
+        ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.3', '-c:a', 'libopus', *meta, out)
+        write_other('voice.ogg', open(out, 'rb').read())
+        out = os.path.join(tmp, 'recording.wav')
+        ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.1', '-c:a', 'pcm_s16le', *meta, '-write_bext', '1',
+               '-metadata', 'description=Ensayo en el sal\u00f3n', '-metadata', 'originator=ZOOM H6', '-metadata', 'originator_reference=H6-SN-0042',
+               '-metadata', 'origination_date=2026-05-01', '-metadata', 'origination_time=10:20:30', out)
+        write_other('recording.wav', open(out, 'rb').read())
+        out = os.path.join(tmp, 'screen.mkv')
+        ffmpeg('-f', 'lavfi', '-i', 'testsrc=size=64x48:rate=5', '-t', '0.4', '-c:v', 'mpeg4', '-metadata', 'title=Pantalla de Mar\u00eda',
+               '-metadata', 'artist=Mar\u00eda L\u00f3pez', '-metadata', 'comment=Grabaci\u00f3n del cumple', '-metadata', 'creation_time=2026-05-01T10:20:30Z',
+               '-metadata:s:v:0', 'title=C\u00e1mara de Mar\u00eda', '-attach', cover, '-metadata:s:t', 'mimetype=image/jpeg', out)
+        write_other('screen.mkv', open(out, 'rb').read())
+
+
+def make_tiff():
+    """A real TIFF image (uncompressed strips) with EXIF and GPS tags in its own IFDs."""
+    w, h = 64, 48
+    pixels = base_image(w, h, seed=7).tobytes()
+
+    def build(strip_offset):
+        ifd0 = [(256, SHORT, [w]), (257, SHORT, [h]), (258, SHORT, [8, 8, 8]), (259, SHORT, [1]), (262, SHORT, [2]),
+                (271, ASCII, 'Canon'), (272, ASCII, 'Canon EOS R6'), (273, LONG, [strip_offset]), (277, SHORT, [3]),
+                (278, SHORT, [h]), (279, LONG, [len(pixels)]), (284, SHORT, [1]), (315, ASCII, 'Mar\u00eda L\u00f3pez')]
+        gps = [(1, ASCII, 'N'), (2, RATIONAL, [(40, 1), (25, 1), (78, 10)]), (3, ASCII, 'W'), (4, RATIONAL, [(3, 1), (42, 1), (126, 10)])]
+        return build_tiff(ifd0, exif=[(0x9003, ASCII, '2026:05:01 10:20:30')], gps=gps)
+    head = build(0)
+    write_other('scan.tif', build(len(head)) + pixels)
+
+
+def ole_propset(fmtid, props, codepage=1252):
+    items = [(1, 2, codepage)] + props
+    body = b''
+    table = []
+    head = 8 + 8 * len(items)
+    for pid, vt, val in items:
+        table.append(struct.pack('<II', pid, head + len(body)))
+        if vt == 2:
+            body += struct.pack('<Ih', 2, val) + b'\0\0'
+        elif vt == 3:
+            body += struct.pack('<Ii', 3, val)
+        elif vt == 0x1E:
+            s = val.encode('cp1252') + b'\0'
+            body += struct.pack('<II', 0x1E, len(s)) + s + b'\0' * ((4 - len(s) % 4) % 4)
+        elif vt == 0x40:
+            import datetime
+            ft = int((val - datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc)).total_seconds() * 10_000_000)
+            body += struct.pack('<IQ', 0x40, ft)
+    section = struct.pack('<II', head + len(body), len(items)) + b''.join(table) + body
+    return struct.pack('<HHI', 0xFFFE, 0, 0x00020006) + b'\0' * 16 + struct.pack('<I', 1) + uuidlib.UUID(fmtid).bytes_le + struct.pack('<I', 48) + section
+
+
+def cfb(entries):
+    """A compound file with the given root entries: (name, bytes) streams or (name, None) storages."""
+    SECT, MINI, CUTOFF = 512, 64, 4096
+    END, FREE, FATSECT = 0xFFFFFFFE, 0xFFFFFFFF, 0xFFFFFFFD
+    mini, mini_fat, big, dirents = b'', [], [], []
+    for name, data in entries:
+        if data is None:
+            dirents.append((name, 1, END, 0))
+        elif len(data) < CUTOFF:
+            start, n = len(mini) // MINI, (len(data) + MINI - 1) // MINI
+            mini_fat += [start + i + 1 for i in range(n - 1)] + [END]
+            mini += data.ljust(n * MINI, b'\0')
+            dirents.append((name, 2, start, len(data)))
+        else:
+            big.append((name, data))
+            dirents.append((name, 2, None, len(data)))
+    n_dir = (len(dirents) + 1 + 3) // 4
+    sectors = []  # (kind, bytes)
+    fat = [FATSECT]
+    pos = 1
+
+    def chain(n):
+        nonlocal pos
+        start = pos
+        for i in range(n):
+            fat.append(pos + 1 if i < n - 1 else END)
+            pos += 1
+        return start
+    dir_start = chain(n_dir)
+    minifat_bytes = b''.join(struct.pack('<I', x) for x in mini_fat).ljust(SECT * max(1, (len(mini_fat) * 4 + SECT - 1) // SECT), b'\xff')
+    minifat_start = chain(len(minifat_bytes) // SECT)
+    mini_padded = mini.ljust(((len(mini) + SECT - 1) // SECT) * SECT, b'\0')
+    mini_start = chain(len(mini_padded) // SECT) if mini else END
+    big_starts = {}
+    big_bytes = b''
+    for name, data in big:
+        padded = data.ljust(((len(data) + SECT - 1) // SECT) * SECT, b'\0')
+        big_starts[name] = chain(len(padded) // SECT)
+        big_bytes += padded
+
+    def dirent(name, typ, start, size, right=FREE, child=FREE):
+        enc = (name.encode('utf-16-le') + b'\0\0') if name else b''
+        return (enc.ljust(64, b'\0') + struct.pack('<HBB', len(enc), typ, 1) + struct.pack('<III', FREE, right, child) +
+                b'\0' * 16 + b'\0' * 4 + b'\0' * 16 + struct.pack('<III', start, size, 0))
+    d = dirent('Root Entry', 5, mini_start, len(mini), child=1 if dirents else FREE)
+    for i, (name, typ, start, size) in enumerate(dirents):
+        right = i + 2 if i + 1 < len(dirents) else FREE
+        d += dirent(name, typ, big_starts.get(name, start) if start is None else start, size, right=right)
+    d = d.ljust(n_dir * SECT, b'\0')
+    for k in range(len(dirents) + 1, n_dir * 4):
+        d = d[:k * 128 + 66] + b'\0' + d[k * 128 + 67:]
+    fat_bytes = b''.join(struct.pack('<I', x) for x in fat).ljust(SECT, b'\xff')
+    header = (bytes.fromhex('D0CF11E0A1B11AE1') + b'\0' * 16 + struct.pack('<HHHHH', 0x3E, 3, 0xFFFE, 9, 6) + b'\0' * 6 +
+              struct.pack('<IIIIIIIII', 0, 1, dir_start, 0, CUTOFF, minifat_start, len(minifat_bytes) // SECT, END, 0) +
+              struct.pack('<I', 0) + b'\xff' * (109 * 4 - 4))
+    assert len(header) == 512
+    return header + fat_bytes + d + minifat_bytes + mini_padded + big_bytes
+
+
+def make_doc():
+    import datetime
+    utc = datetime.timezone.utc
+    summary = ole_propset('F29F85E0-4FF9-1068-AB91-08002B27B3D9', [
+        (2, 0x1E, 'Cumplea\u00f1os de Luc\u00eda'), (4, 0x1E, 'Mar\u00eda L\u00f3pez'), (7, 0x1E, 'Normal.dotm'), (8, 0x1E, 'Juan P\u00e9rez'),
+        (12, 0x40, datetime.datetime(2026, 5, 1, 8, 20, 30, tzinfo=utc)), (13, 0x40, datetime.datetime(2026, 5, 2, 7, 0, tzinfo=utc)),
+        (14, 3, 1), (18, 0x1E, 'Microsoft Office Word')])
+    docsum = ole_propset('D5CDD502-2E9C-101B-9397-08002B2CF9AE', [(14, 0x1E, 'Luc\u00eda G\u00f3mez'), (15, 0x1E, 'Fotos Mar\u00eda SL')])
+    word = (b'\xec\xa5' + b'\0' * 510 + 'C:\\Users\\maria\\Documents\\cumple.doc'.encode('utf-16-le')).ljust(5000, b'\0')
+    data = cfb([('\x05SummaryInformation', summary), ('\x05DocumentSummaryInformation', docsum), ('WordDocument', word),
+                ('1Table', b'\0' * 100), ('Macros', None)])
+    write_other('legacy.doc', data)
+
+
+def make_text_files():
+    eml = ('Return-Path: <maria.lopez@fotos-maria.invalid>\r\n'
+           'Received: from [192.168.1.23] (85-50-12-34.static.example.net [85.50.12.34])\r\n\tby smtp.fotos-maria.invalid with ESMTPSA; Fri, 01 May 2026 10:20:30 +0200\r\n'
+           'From: =?UTF-8?Q?Mar=C3=ADa_L=C3=B3pez?= <maria.lopez@fotos-maria.invalid>\r\n'
+           'To: Juan <juan.perez@fotos-maria.invalid>\r\n'
+           'Subject: =?UTF-8?B?' + __import__('base64').b64encode('Cumplea\u00f1os de Luc\u00eda'.encode()).decode() + '?=\r\n'
+           'Date: Fri, 01 May 2026 10:20:30 +0200\r\nMessage-ID: <5f1c2d3e@fotos-maria.invalid>\r\nX-Mailer: Apple Mail (2.3774.600.62)\r\n'
+           'MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n'
+           f'Hola Juan, la clave de mapas es {FAKE_GOOGLE_KEY}. Las fotos est\u00e1n en C:\\Users\\maria\\Pictures\\cumple.\r\n')
+    write_other('mail.eml', eml.encode())
+    env = f'# Produccion\nOPENAI_API_KEY={FAKE_OPENAI_KEY}\nGOOGLE_MAPS_KEY={FAKE_GOOGLE_KEY}\nBACKUP_DIR=/home/maria/backups\n'
+    write_other('settings.env', env.encode())
+    exe = bytearray(b'MZ' + b'\x90\0' + b'\0' * 56 + struct.pack('<I', 0x80))
+    exe += b'\0' * (0x80 - len(exe)) + b'PE\0\0' + b'\x4c\x01' + b'\0' * 18
+    exe += b'This program cannot be run in DOS mode.\0'
+    exe += b'C:\\Users\\maria\\source\\repos\\Cumple\\obj\\Release\\Cumple.pdb\0' + b'\0' * 64
+    write_other('holiday.jpg', bytes(exe))
+
+
+def make_tarballs():
+    """A tar made on a Mac: owner names, dates, and the extended attributes that say where a file
+    was downloaded from (pax headers, as macOS's tar writes them)."""
+    import base64
+    import gzip
+    import tarfile
+    camera = open(os.path.join(OUT, 'camera.jpg'), 'rb').read()
+    where_froms = b'bplist00\xa2\x01\x02_\x10' + b'https://drive.google.com/file/d/FAKEfileIdForLookrTests123/view'
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w', format=tarfile.PAX_FORMAT) as t:
+        for name, data, mtime in [('cumple/fotos/IMG_2041.jpg', camera, 1777623630), ('cumple/notas.txt', b'Fiesta\n', 1777796520),
+                                  ('cumple/.env', f'HF_TOKEN={FAKE_HF_TOKEN}\n'.encode(), 1777796520)]:
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime, info.uname, info.gname, info.uid, info.gid = len(data), mtime, 'maria', 'staff', 501, 20
+            if name.endswith('.jpg'):
+                info.pax_headers = {
+                    'LIBARCHIVE.xattr.com.apple.metadata:kMDItemWhereFroms': base64.b64encode(where_froms).decode(),
+                    'LIBARCHIVE.xattr.com.apple.quarantine': base64.b64encode(b'0081;6655a1b2;Safari;').decode(),
+                }
+            t.addfile(info, io.BytesIO(data))
+    write_other('archive.tar', buf.getvalue())
+    gz = io.BytesIO()
+    with gzip.GzipFile(filename='archive.tar', mode='wb', fileobj=gz, mtime=1777623630) as g:
+        g.write(buf.getvalue())
+    write_other('archive.tar.gz', gz.getvalue())
+
+
+EXAMPLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'examples')
+
+
+# ---------------------------------------------------------------- the app's examples
+
+def lerp(a, b, t):
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def gradient(stops, t):
+    for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+        if t <= t1:
+            return lerp(c0, c1, (t - t0) / (t1 - t0) if t1 > t0 else 0)
+    return stops[-1][1]
+
+
+def ridge(W, base, amp, waves, phase):
+    pts = []
+    for x in range(0, W + 1, 4):
+        u = x / W
+        y = base
+        for i, (f, a) in enumerate(waves):
+            y -= amp * a * math.sin(u * f * math.pi * 2 + phase * (i + 1.7))
+        pts.append((x, y))
+    return pts
+
+
+def landscape(w, h, wide=False):
+    S = 2
+    W, H = w * S, h * S
+    img = Image.new('RGB', (W, H))
+    d = ImageDraw.Draw(img)
+    horizon = round(H * 0.64)
+    sky = [(0.0, (30, 36, 92)), (0.32, (86, 62, 138)), (0.62, (214, 112, 132)), (1.0, (255, 196, 128))]
+    for y in range(horizon):
+        d.line([(0, y), (W, y)], fill=gradient(sky, y / horizon))
+    # Water: the sky upside down, a little darker.
+    for y in range(horizon, H):
+        t = (y - horizon) / (H - horizon)
+        c = gradient(sky, 1 - t * 0.9)
+        d.line([(0, y), (W, y)], fill=lerp(c, (24, 22, 60), 0.35 + t * 0.4))
+
+    # The sun and its glow.
+    sx, sy, r = W * 0.63, horizon - H * 0.075, H * 0.075
+    glow = Image.new('L', (W, H), 0)
+    gd = ImageDraw.Draw(glow)
+    gd.ellipse((sx - r * 3.2, sy - r * 3.2, sx + r * 3.2, sy + r * 3.2), fill=120)
+    glow = glow.filter(ImageFilter.GaussianBlur(r * 1.4))
+    img = Image.composite(Image.new('RGB', (W, H), (255, 214, 150)), img, glow)
+    d = ImageDraw.Draw(img)
+    d.ellipse((sx - r, sy - r, sx + r, sy + r), fill=(255, 236, 190))
+
+    # Mountains, far to near.
+    layers = [
+        (horizon - H * 0.10, H * 0.10, [(1.3, 0.9), (3.1, 0.35), (7.0, 0.12)], 0.4, (178, 102, 138)),
+        (horizon - H * 0.03, H * 0.12, [(0.9, 0.8), (2.4, 0.4), (5.3, 0.15)], 2.1, (118, 66, 120)),
+        (horizon + H * 0.005, H * 0.07, [(1.7, 0.7), (4.6, 0.3), (11.0, 0.08)], 4.3, (66, 44, 92)),
+    ]
+    for base, amp, waves, phase, color in layers:
+        pts = [(x, min(y, horizon)) for x, y in ridge(W, base, amp, waves, phase)]
+        d.polygon(pts + [(W, horizon + 2), (0, horizon + 2)], fill=color)
+
+    # The sun on the water.
+    for i in range(11):
+        y = horizon + 5 * S + (i ** 1.45) * (H - horizon) / 34
+        half = r * (1.05 - i * 0.05) * (0.55 + 0.45 * abs(math.sin(i * 1.9 + 0.4)))
+        off = r * 0.18 * math.sin(i * 2.3)
+        d.rounded_rectangle((sx - half + off, y, sx + half + off, y + (1.6 + i * 0.18) * S), radius=S, fill=lerp((255, 224, 176), (150, 96, 130), i / 11))
+
+    # Shore and pines in front.
+    shore = ridge(W, H * 0.9, H * 0.04, [(0.8, 0.9), (2.2, 0.3)], 1.3)
+    d.polygon(shore + [(W, H), (0, H)], fill=(22, 18, 44))
+    trees = [(0.06, 0.30), (0.12, 0.22), (0.17, 0.27), (0.85, 0.24), (0.91, 0.32), (0.965, 0.26)]
+    if wide:
+        trees += [(0.40, 0.18)]
+    for tx, th in trees:
+        x = tx * W
+        top = H * (0.9 - th)
+        bottom = H * 0.95
+        for k in range(6):
+            yy = top + (bottom - top) * k / 6
+            half = (bottom - top) * (0.07 + k * 0.035)
+            d.polygon([(x, yy), (x - half, yy + (bottom - top) * 0.28), (x + half, yy + (bottom - top) * 0.28)], fill=(18, 14, 38))
+    if wide:
+        # Someone who was cropped out of the final photo.
+        px, py = W * 0.30, H * 0.80
+        d.ellipse((px - 7 * S, py - 34 * S, px + 7 * S, py - 20 * S), fill=(18, 14, 38))
+        d.rounded_rectangle((px - 10 * S, py - 20 * S, px + 10 * S, py + 14 * S), radius=6 * S, fill=(18, 14, 38))
+    return img.resize((w, h), Image.LANCZOS)
+
+
+def make_examples():
+    """The examples on Lookr's home page. The photo is drawn here (an evening lake), so it is ours to publish."""
+    # EXIF orientation 6: the pixels are stored turned a quarter to the left, and viewers turn them back.
+    photo = landscape(640, 480).rotate(90, expand=True)
+    before = landscape(800, 600, wide=True).rotate(90, expand=True)
+    data = camera_jpeg(photo, before)
+    with open(os.path.join(EXAMPLES, 'camera.jpg'), 'wb') as f:
+        f.write(data)
+    print(f'{"examples/camera.jpg":28s} {len(data):8d} bytes')
+    for name in ('ai-comfyui.png', 'c2pa-edit.webp'):
+        with open(os.path.join(OUT, name), 'rb') as src, open(os.path.join(EXAMPLES, name), 'wb') as dst:
+            dst.write(src.read())
+
+
+def make_other_files():
+    write_other('document.pdf', make_pdf())
+    # The app's PDF example: the same document without the script.
+    with open(os.path.join(EXAMPLES, 'informe.pdf'), 'wb') as f:
+        f.write(make_pdf(javascript=False))
+    make_docx()
+    make_xlsm()
+    make_odt()
+    make_archive_zip()
+    make_mp3()
+    make_tagged_audio()
+    make_tiff()
+    make_doc()
+    make_text_files()
+    make_tarballs()
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     make_camera_jpeg()
@@ -632,6 +1788,18 @@ def main():
     make_c2pa_ai_png()
     make_c2pa_camera_jpeg()
     make_c2pa_edit_webp()
+    make_animated_gif()
+    make_ai_gif87a()
+    make_inkscape_svg()
+    make_illustrator_svg()
+    make_sketch_svgz()
+    make_heic()
+    make_avif()
+    make_mp4()
+    make_ai_prompt_mp4()
+    make_mov()
+    make_other_files()
+    make_examples()
 
 
 if __name__ == '__main__':

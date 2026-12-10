@@ -81,6 +81,17 @@ describe('camera.jpg (photo with GPS, serial numbers, author, thumbnail and a hi
     expect(result.notes).toEqual(expect.arrayContaining(['makernote-dropped', 'iptc-digest-dropped']));
   });
 
+  it('the location preset: no position, camera data kept, keys and paths gone', () => {
+    const { after, check } = run('camera.jpg', PRESETS.location);
+    expect(check.imageIdentical).toBe(true);
+    expect(after.location).toBeUndefined();
+    expect(after.fields.filter((f) => f.kind === 'location')).toEqual([]);
+    expect(field(after, 'Model')).toBeDefined();
+    expect(field(after, 'SerialNumber')?.value).toBe('032021001234');
+    expect(field(after, 'DateTimeOriginal')).toBeDefined();
+    expect(after.fields.filter((f) => f.secrets.some((s) => s.severity !== 'low'))).toEqual([]);
+  });
+
   it('the prompt preset leaves a photo without AI data untouched', () => {
     const result = clean(a, PRESETS.prompt);
     expect(result.changed).toBe(false);

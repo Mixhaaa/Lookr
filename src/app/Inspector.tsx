@@ -1,30 +1,31 @@
 // Everything a file reveals, grouped by section and kind, with what cleaning will do to each field.
+// For files Lookr only inspects there is nothing to decide: fields are shown without a decision.
 
 import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
-import { maskSecrets, sourceTypeTerm, type Analysis, type Decisions, type Field, type Kind, type SecretMatch } from '../core';
+import { maskSecrets, sourceTypeTerm, type C2paSummary, type ContentFinding, type Decisions, type Field, type Kind, type SecretMatch } from '../core';
 import { t } from '../i18n';
 import { C2paPanel } from './C2paPanel';
 import { IconChevron, IconKey, IconPin } from './icons';
-import { AI_KINDS, displayValue, fieldLabel, isSourceTypeField, KIND_ICONS, mapUrl, PRIVACY_KINDS, sortFields, whereLabel } from './labels';
+import { AI_KINDS, contentWhere, displayValue, fieldLabel, isSourceTypeField, KIND_ICONS, mapUrl, PRIVACY_KINDS, sortFields, whereLabel } from './labels';
 import type { StealthInfo } from './stealth';
 import { Thumb } from './Thumb';
 
 const LIMIT = 280;
 
-function FieldRow({ f, decision }: { f: Field; decision: 'remove' | 'keep' | 'add' }) {
+type Decision = 'remove' | 'keep' | 'add';
+
+function FieldRow({ f, decision }: { f: Field; decision?: Decision }) {
   const [more, setMore] = useState(false);
   const label = fieldLabel(f);
   // Keys and tokens are masked on screen too, in case someone takes a screenshot.
-  const value = useMemo(() => {
-    const v = displayValue(f);
-    return f.secrets.some((s) => s.severity !== 'low') ? maskSecrets(v) : v;
-  }, [f]);
+  const shown = displayValue(f);
+  const value = useMemo(() => (f.secrets.some((s) => s.severity !== 'low') ? maskSecrets(shown) : shown), [f, shown]);
   const term = isSourceTypeField(f) ? sourceTypeTerm(f.value) : undefined;
   const long = value.length > LIMIT;
   const code = /^\s*[[{<]/.test(value);
   return (
-    <li class={`field ${decision}`}>
+    <li class={decision ? `field ${decision}` : 'field'}>
       <div class="field-name">
         <span>{label}</span>
         <span class="field-sub">
@@ -47,14 +48,14 @@ function FieldRow({ f, decision }: { f: Field; decision: 'remove' | 'keep' | 'ad
           </figure>
         )}
       </div>
-      <span class={`pill ${decision}`}>{decision === 'remove' ? t.field.remove : decision === 'add' ? t.field.add : t.field.keep}</span>
+      {decision && <span class={`pill ${decision}`}>{decision === 'remove' ? t.field.remove : decision === 'add' ? t.field.add : t.field.keep}</span>}
     </li>
   );
 }
 
 const FIRST = 6;
 
-function KindGroup({ kind, fields: raw, decisions, extra }: { kind: Kind; fields: Field[]; decisions: Decisions; extra?: ComponentChildren }) {
+function KindGroup({ kind, fields: raw, decisions, extra }: { kind: Kind; fields: Field[]; decisions?: Decisions; extra?: ComponentChildren }) {
   const Icon = KIND_ICONS[kind];
   const [all, setAll] = useState(false);
   const fields = useMemo(() => sortFields(raw), [raw]);
@@ -70,7 +71,7 @@ function KindGroup({ kind, fields: raw, decisions, extra }: { kind: Kind; fields
       </h4>
       <ul class="fields">
         {shown.map((f) => (
-          <FieldRow key={f.id} f={f} decision={decisions.get(f.id) === 'remove' ? 'remove' : 'keep'} />
+          <FieldRow key={f.id} f={f} decision={decisions ? (decisions.get(f.id) === 'remove' ? 'remove' : 'keep') : undefined} />
         ))}
       </ul>
       {shown.length < fields.length && (
@@ -88,29 +89,41 @@ interface SecretRow {
   where: string[];
 }
 
-function secretRows(a: Analysis, stealth?: StealthInfo): SecretRow[] {
+const ORDER = { high: 0, medium: 1, low: 2 };
+
+function secretRows(fields: Field[], content: ContentFinding[], stealth: StealthInfo | undefined, serious: boolean): SecretRow[] {
   const rows = new Map<string, SecretRow>();
   const add = (s: SecretMatch, where: string) => {
+    if (serious && s.severity === 'low') return;
     const key = `${s.type}:${s.masked}`;
     const row = rows.get(key);
     if (!row) rows.set(key, { secret: s, where: [where] });
     else if (!row.where.includes(where)) row.where.push(where);
   };
-  for (const f of a.fields) for (const s of f.secrets) add(s, `${fieldLabel(f)} · ${whereLabel(f)}`);
+  for (const f of fields) for (const s of f.secrets) add(s, `${fieldLabel(f)} · ${whereLabel(f)}`);
+  for (const c of content) for (const s of c.secrets) add(s, contentWhere(c.where));
   for (const s of stealth?.secrets ?? []) add(s, t.warnings['stealth-pixels'].title);
-  const order = { high: 0, medium: 1, low: 2 };
-  return [...rows.values()].sort((x, y) => order[x.secret.severity] - order[y.secret.severity]);
+  return [...rows.values()].sort((x, y) => ORDER[x.secret.severity] - ORDER[y.secret.severity]);
 }
 
-export function SecretsList({ a, stealth }: { a: Analysis; stealth?: StealthInfo }) {
-  const rows = secretRows(a, stealth);
+interface SecretsProps {
+  fields: Field[];
+  content?: ContentFinding[];
+  stealth?: StealthInfo;
+  /** Only serious and important findings (the minor ones are in the details). */
+  serious?: boolean;
+  title?: string;
+}
+
+export function SecretsList({ fields, content = [], stealth, serious = true, title = t.sections.secrets }: SecretsProps) {
+  const rows = secretRows(fields, content, stealth, serious);
   if (!rows.length) return null;
   // Rows are sorted by severity, so the first one is the worst.
   return (
     <section class={`section secrets ${rows[0].secret.severity}`}>
       <h3>
         <IconKey size={18} />
-        {t.sections.secrets}
+        {title}
         <span class="count">{rows.length}</span>
       </h3>
       <ul class="secret-list">
@@ -135,21 +148,30 @@ export function SecretsList({ a, stealth }: { a: Analysis; stealth?: StealthInfo
   );
 }
 
-interface Props {
-  a: Analysis;
-  decisions: Decisions;
-  aiLabel?: string;
-  stealth?: StealthInfo;
+export function hasSerious(fields: Field[], content: ContentFinding[] = [], stealth?: StealthInfo): boolean {
+  return secretRows(fields, content, stealth, true).length > 0;
 }
 
-export function Inspector({ a, decisions, aiLabel, stealth }: Props) {
-  const byKind = (k: Kind) => a.fields.filter((f) => f.kind === k);
+interface Props {
+  fields: Field[];
+  /** What cleaning does to each field; absent for files that are only inspected. */
+  decisions?: Decisions;
+  location?: { lat: number; lon: number };
+  c2pa?: C2paSummary;
+  aiLabel?: string;
+  stealth?: StealthInfo;
+  /** For files that are only inspected: keys, paths and addresses found in the content. */
+  content?: ContentFinding[];
+}
+
+export function Inspector({ fields, decisions, location, c2pa, aiLabel, stealth, content = [] }: Props) {
+  const byKind = (k: Kind) => fields.filter((f) => f.kind === k);
   const privacy = PRIVACY_KINDS.filter((k) => byKind(k).length);
   const ai = AI_KINDS.filter((k) => byKind(k).length);
   const technical = byKind('technical');
-  const location = a.location;
+  const readOnly = !decisions;
 
-  if (!a.fields.length && !stealth) return <p class="empty">{t.file.nothing}</p>;
+  if (!fields.length && !stealth && !content.length) return <p class="empty">{readOnly ? t.inspect.nothing : t.file.nothing}</p>;
 
   return (
     <div class="inspector">
@@ -175,10 +197,10 @@ export function Inspector({ a, decisions, aiLabel, stealth }: Props) {
         </section>
       )}
 
-      {(ai.length > 0 || a.c2pa || aiLabel || stealth) && (
+      {(ai.length > 0 || c2pa || aiLabel || stealth) && (
         <section class="section">
           <h3>{t.sections.ai}</h3>
-          {a.c2pa && <C2paPanel c2pa={a.c2pa} removed={a.fields.some((f) => f.kind === 'c2pa' && decisions.get(f.id) === 'remove')} />}
+          {c2pa && decisions && <C2paPanel c2pa={c2pa} removed={fields.some((f) => f.kind === 'c2pa' && decisions.get(f.id) === 'remove')} />}
           {ai.map((k) => (
             <KindGroup key={k} kind={k} fields={byKind(k).filter((f) => !(f.kind === 'c2pa' && f.group === 'C2PA'))} decisions={decisions} />
           ))}
@@ -199,19 +221,21 @@ export function Inspector({ a, decisions, aiLabel, stealth }: Props) {
         </section>
       )}
 
+      {content.length > 0 && <SecretsList fields={[]} content={content} serious={false} title={t.sections.content} />}
+
       {technical.length > 0 && (
         <details class="section technical">
           <summary>
             <h3>
-              {t.sections.technical}
+              {readOnly ? t.sections.technicalReadOnly : t.sections.technical}
               <span class="count">{technical.length}</span>
               <IconChevron size={16} />
             </h3>
           </summary>
-          <p class="hint">{t.kinds.technical.desc}</p>
+          {!readOnly && <p class="hint">{t.kinds.technical.desc}</p>}
           <ul class="fields">
             {technical.map((f) => (
-              <FieldRow key={f.id} f={f} decision="keep" />
+              <FieldRow key={f.id} f={f} decision={readOnly ? undefined : 'keep'} />
             ))}
           </ul>
         </details>

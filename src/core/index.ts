@@ -3,10 +3,17 @@
 import { ascii, bytesEqual, hasAscii } from './bytes';
 import { isAiSourceType, strongestSourceType } from './ai';
 import type { ParsedFile } from './format';
+import { parseGif } from './gif';
+import { inspectOther, type Inspection } from './inspect';
+import { isHeifStill, parseHeif } from './heif';
 import { parseJpeg } from './jpeg';
+import { loadBmff } from './mp4';
 import { parsePng } from './png';
+import { materialize, type OutputPart, type Source } from './source';
+import { looksLikeSvg, parseSvg } from './svg';
 import { parseWebp } from './webp';
 import {
+  CorruptFileError,
   REMOVABLE_KINDS,
   UnsupportedFormatError,
   type Analysis,
@@ -25,9 +32,43 @@ import {
 export * from './types';
 export { findSecrets, maskSecrets } from './secrets';
 export { formatBytes } from './bytes';
+export { crc32 } from './crc32';
 export { isAiSourceType, isCaptureSourceType, sourceTypeTerm } from './ai';
+export { blobSource, bytesSource, materialize, outputBlob, type OutputPart, type Patched, type Source } from './source';
+export {
+  detectFileType,
+  extensionMismatch,
+  extensionOf,
+  fileType,
+  misleadingName,
+  typeOfExtension,
+  type FileFamily,
+  type FileType,
+} from './filetype';
+export type { ContentFinding, Inspection, InspectWarning } from './inspect';
 
-export type DetectedFormat = Format | 'gif' | 'heic' | 'avif' | 'tiff' | 'pdf' | 'zip' | 'mp4' | 'svg' | 'unknown';
+export type DetectedFormat = Format | 'tiff' | 'pdf' | 'zip' | 'cr3' | 'unknown';
+
+const HEIF_BRANDS = /^(heic|heix|hevc|hevx|heim|heis|hevm|hevs)$/;
+const AVIF_BRANDS = /^(avif|avis)$/;
+
+/** The kind of ISO media file, from its `ftyp` brands. */
+function brandFormat(b: Uint8Array): DetectedFormat {
+  const size = Math.min(b.length, ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0);
+  const major = ascii(b, 8, 12);
+  const compatible: string[] = [];
+  for (let o = 16; o + 4 <= size; o += 4) compatible.push(ascii(b, o, o + 4));
+  if (major === 'crx ') return 'cr3';
+  if (major === 'qt  ') return 'mov';
+  if (AVIF_BRANDS.test(major)) return 'avif';
+  if (HEIF_BRANDS.test(major)) return 'heic';
+  if (major === 'mif1' || major === 'msf1' || major === 'miaf') {
+    if (compatible.some((c) => AVIF_BRANDS.test(c))) return 'avif';
+    return 'heic';
+  }
+  if (compatible.includes('qt  ') && !compatible.some((c) => /^(isom|iso\d|mp4\d|avc1|dash)$/.test(c))) return 'mov';
+  return 'mp4';
+}
 
 export function detectFormat(b: Uint8Array): DetectedFormat {
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpeg';
@@ -37,15 +78,26 @@ export function detectFormat(b: Uint8Array): DetectedFormat {
   if ((b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a) || (b[0] === 0x4d && b[1] === 0x4d && b[3] === 0x2a)) return 'tiff';
   if (hasAscii(b, '%PDF')) return 'pdf';
   if (b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04) return 'zip';
-  if (hasAscii(b, 'ftyp', 4)) {
-    const brand = ascii(b, 8, 12);
-    if (/^(heic|heix|hevc|heim|heis|mif1|msf1)$/.test(brand)) return 'heic';
-    if (/^avi[fs]$/.test(brand)) return 'avif';
-    return 'mp4';
-  }
-  const head = ascii(b, 0, Math.min(b.length, 256)).trimStart();
-  if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'svg';
+  if (hasAscii(b, 'ftyp', 4)) return brandFormat(b);
+  // Old QuickTime files start with the movie or its data, without `ftyp`.
+  if (b.length >= 8 && /^(moov|mdat|wide|free|skip|pnot)$/.test(ascii(b, 4, 8))) return 'mov';
+  if (looksLikeSvg(b)) return 'svg';
   return 'unknown';
+}
+
+/** Formats read in parts, without loading the whole file. */
+export function isStreamed(f: DetectedFormat): boolean {
+  return f === 'mp4' || f === 'mov';
+}
+
+/** Photos embedded in an SVG are parsed with the same code (raster formats only). */
+function parseEmbedded(b: Uint8Array): ParsedFile | undefined {
+  try {
+    const f = detectFormat(b);
+    return f === 'jpeg' || f === 'png' || f === 'webp' || f === 'gif' ? parse(b) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parse(b: Uint8Array): ParsedFile {
@@ -57,13 +109,71 @@ function parse(b: Uint8Array): ParsedFile {
       return parsePng(b);
     case 'webp':
       return parseWebp(b);
+    case 'gif':
+      return parseGif(b);
+    case 'svg':
+      return parseSvg(b, { parseEmbedded });
+    case 'heic':
+    case 'avif':
+      if (isHeifStill(b)) return parseHeif(b, f);
+      throw new StreamedFormatError(f);
+    case 'mp4':
+    case 'mov':
+      throw new StreamedFormatError(f);
     default:
       throw new UnsupportedFormatError(f);
   }
 }
 
+/** Thrown by `analyze` for formats that are read with `analyzeFile`. */
+class StreamedFormatError extends Error {
+  constructor(readonly detected: DetectedFormat) {
+    super(`Use analyzeFile for ${detected}`);
+  }
+}
+
+/** Analyzes a file that is in memory (any format but video). */
 export function analyze(bytes: Uint8Array): Analysis {
-  const parsed = parse(bytes);
+  return summarize(parse(bytes), bytes, bytes.length);
+}
+
+/** Bytes read to tell the format. */
+const HEAD = 4096;
+/** Images are read whole; videos only around their media data. */
+export const MAX_IMAGE_SIZE = 200 * 1024 * 1024;
+
+export interface AnalyzeOptions {
+  /**
+   * For files read in parts (videos): also keep all their bytes, so that `clean` returns the cleaned
+   * file whole in `bytes`. Default: when the file is at most MAX_IMAGE_SIZE. Without them, the cleaned
+   * file is only described by `parts` (see `outputBlob`).
+   */
+  keepBytes?: boolean;
+}
+
+/** Analyzes any supported file, reading videos in parts. */
+export async function analyzeFile(src: Source, options: AnalyzeOptions = {}): Promise<Analysis> {
+  const head = await src.read(0, Math.min(src.size, HEAD));
+  let f = detectFormat(head);
+  if (f === 'unknown' && src.size <= MAX_IMAGE_SIZE && src.size > HEAD) f = detectFormat(await src.read(0, src.size));
+  const streamed = isStreamed(f) || ((f === 'heic' || f === 'avif') && src.size > MAX_IMAGE_SIZE);
+  if (!streamed) {
+    if (src.size > MAX_IMAGE_SIZE) throw new CorruptFileError('File too big');
+    const bytes = await src.read(0, src.size);
+    try {
+      return analyze(bytes);
+    } catch (e) {
+      if (!(e instanceof StreamedFormatError)) throw e;
+    }
+  }
+  if (f !== 'mp4' && f !== 'mov' && f !== 'heic' && f !== 'avif') throw new UnsupportedFormatError(f);
+  const parsed = await loadBmff(src, f);
+  const keep = (options.keepBytes ?? true) && src.size <= MAX_IMAGE_SIZE;
+  const bytes = keep ? await src.read(0, src.size) : new Uint8Array(0);
+  return summarize(parsed, bytes, src.size);
+}
+
+function summarize(parsed: ParsedFile, bytes: Uint8Array, size: number): Analysis {
   const fields = parsed.fields;
   const tools = new Set<string>();
   for (const f of fields) if (f.ai?.tool) tools.add(f.ai.tool);
@@ -83,7 +193,7 @@ export function analyze(bytes: Uint8Array): Analysis {
   if (fields.some((f) => f.kind === 'thumbnail') || parsed.c2pa?.personal.includes('thumbnail')) warnings.add('thumbnail-may-differ');
   return {
     format: parsed.format,
-    size: bytes.length,
+    size,
     width: parsed.width,
     height: parsed.height,
     fields,
@@ -103,6 +213,8 @@ const ALL: Kind[] = REMOVABLE_KINDS;
 export const PRESETS: Record<Exclude<PresetId, 'custom'>, CleanOptions> = {
   /** Personal data goes; the AI label (and C2PA without personal data) stays when possible. */
   privacy: { remove: ALL.filter((k) => k !== 'ai-label' && k !== 'c2pa'), removeSensitive: true },
+  /** Only where it was made (for photographers who keep camera data); secrets go too. */
+  location: { remove: ['location'], removeSensitive: true },
   /** Only prompts, generation settings, workflows and secrets. */
   prompt: { remove: ['ai-params'], removeSensitive: true },
   /** Everything that is not needed to show the image. */
@@ -130,7 +242,10 @@ export function plan(a: Analysis, options: CleanOptions): Plan {
   const othersChange = a.fields.some((f) => f.kind !== 'c2pa' && decisions.get(f.id) === 'remove');
 
   let aiLabel: string | undefined;
-  const sourcesRemoved = a.fields.some((f) => f.ai?.digitalSourceType && f.ai.source !== 'xmp-label' && decisions.get(f.id) === 'remove');
+  // A source of the label that goes: AI parameters, C2PA… or a block that held the label among other data (SVG metadata).
+  const sourcesRemoved = a.fields.some(
+    (f) => f.ai?.digitalSourceType && (f.ai.source !== 'xmp-label' || f.kind !== 'ai-label') && decisions.get(f.id) === 'remove',
+  );
   if (keepLabel && a.ai.labelValue && !xmpLabelKept && sourcesRemoved) aiLabel = a.ai.labelValue;
 
   // Any change breaks the C2PA signature (it covers the whole file), so a kept manifest would be invalid.
@@ -150,13 +265,22 @@ export function clean(a: Analysis, options: CleanOptions): CleanResult {
   const p = plan(a, options);
   const removed = a.fields.filter((f) => p.decisions.get(f.id) === 'remove');
   const kept = a.fields.filter((f) => p.decisions.get(f.id) !== 'remove');
-  if (p.unchanged) return { bytes: a.bytes, changed: false, removed: [], kept, notes: ['nothing-to-remove'] };
+  const whole: OutputPart[] = [a.bytes.length === a.size ? a.bytes : { from: 0, to: a.size }];
+  if (p.unchanged) return { bytes: a.bytes, parts: whole, size: a.size, changed: false, removed: [], kept, notes: ['nothing-to-remove'] };
   const notes = new Set<NoteCode>();
   if (p.c2paInvalidated) notes.add('c2pa-invalidated');
   const parsed = a.internal as ParsedFile;
-  const bytes = parsed.write({ decisions: p.decisions, aiLabel: p.aiLabel, notes });
-  if (p.aiLabel) notes.add('ai-label-written');
-  return { bytes, changed: !bytesEqual(bytes, a.bytes), removed, kept, notes: [...notes], aiLabel: p.aiLabel };
+  const out = parsed.write({ decisions: p.decisions, aiLabel: p.aiLabel, notes });
+  const aiLabel = notes.has('ai-label-skipped') ? undefined : p.aiLabel;
+  if (aiLabel) notes.add('ai-label-written');
+  if (out instanceof Uint8Array) {
+    return { bytes: out, parts: [out], size: out.length, changed: !bytesEqual(out, a.bytes), removed, kept, notes: [...notes], aiLabel };
+  }
+  // Videos: the cleaned file is pieces of the original plus new bytes.
+  const inMemory = a.bytes.length === a.size;
+  const bytes = inMemory ? materialize(out, a.bytes) : new Uint8Array(0);
+  const changed = inMemory ? !bytesEqual(bytes, a.bytes) : out.size !== a.size || out.parts.some((x) => x instanceof Uint8Array);
+  return { bytes, parts: out.parts, size: out.size, changed, removed, kept, notes: [...notes], aiLabel };
 }
 
 export interface Verification {
@@ -171,4 +295,18 @@ export function verify(original: Analysis, cleaned: Analysis): Verification {
   const imageIdentical = a.length === b.length && a.every((x, i) => bytesEqual(x, b[i]));
   const orientationKept = (original.internal as ParsedFile).orientation === (cleaned.internal as ParsedFile).orientation;
   return { imageIdentical, orientationKept };
+}
+
+/**
+ * Inspects a file Lookr cannot clean, read only: its real type, its metadata, and the keys and
+ * personal paths inside. Photos found inside it are read with the same engine as the others.
+ */
+export function inspectFile(src: Source, name: string): Promise<Inspection> {
+  return inspectOther(src, name, (b) => {
+    try {
+      return analyze(b);
+    } catch {
+      return undefined;
+    }
+  });
 }

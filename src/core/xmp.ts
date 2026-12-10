@@ -142,6 +142,13 @@ const BY_PROP: Record<string, Kind> = {
   [`${NS.msPhoto}DateAcquired`]: 'dates',
   [`${NS.pdf}Producer`]: 'software',
   [`${NS.pdf}Keywords`]: 'description',
+  [`${NS.xmpDM}shotLocation`]: 'location',
+  [`${NS.xmpDM}artist`]: 'author',
+  [`${NS.xmpDM}director`]: 'author',
+  [`${NS.xmpDM}cameraModel`]: 'device',
+  [`${NS.xmpDM}cameraLabel`]: 'device',
+  [`${NS.xmpDM}shotDate`]: 'dates',
+  [`${NS.xmpDM}logComment`]: 'description',
 };
 
 function classify(ns: string, local: string): Kind {

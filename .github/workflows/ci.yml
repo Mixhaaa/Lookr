@@ -26,9 +26,18 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install -r scripts/requirements.txt
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends imagemagick
+      # ffmpeg checks the cleaned videos and HEIF pictures.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends imagemagick ffmpeg
 
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+        env:
+          # Built as deploy.yml builds it, so the browser tests see the published page (source links included).
+          VITE_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+
+      # The built site in Chromium, as a computer and as a phone: accessibility (axe), layout,
+      # theme, language, cleaning, sharing, files shared from other apps and offline use.
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test

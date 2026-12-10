@@ -20,12 +20,24 @@ def describe(path):
         icc = info.get('icc_profile')
         xmp = info.get('xmp') or info.get('XML:com.adobe.xmp')
         frames = getattr(im, 'n_frames', 1)
+        pixels = hashlib.sha256(im.tobytes())
+        durations = []
+        # Every frame of an animation, as displayed (Pillow applies the disposal rules).
+        for i in range(1, frames):
+            im.seek(i)
+            im.load()
+            pixels.update(im.convert('RGBA').tobytes())
+            durations.append(im.info.get('duration'))
+        if frames > 1:
+            im.seek(0)
         return {
             'format': im.format,
             'size': list(im.size),
             'mode': im.mode,
             'frames': frames,
-            'pixels': hashlib.sha256(im.tobytes()).hexdigest(),
+            'pixels': pixels.hexdigest(),
+            'durations': durations,
+            'loop': info.get('loop'),
             'exif_tags': sorted(int(k) for k in exif.keys()),
             'exif_sub_tags': sorted(int(k) for k in exif.get_ifd(0x8769).keys()),
             'gps_tags': sorted(int(k) for k in exif.get_ifd(0x8825).keys()),

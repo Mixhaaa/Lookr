@@ -1,5 +1,57 @@
-// The interface language. Only Spanish for now: add a file like es.ts to translate.
-import { es } from './es';
+// The interface language: the one chosen before on this device, else the browser's (Spanish for any
+// Spanish locale, English for everything else). `t` is a live binding: after `setLang`, components
+// read the new strings on their next render.
 
-export const t = es;
+import { en } from './en';
+import { es, type Strings } from './es';
+
 export type { Strings } from './es';
+
+export const LANGS = { es, en } satisfies Record<string, Strings>;
+export type Lang = keyof typeof LANGS;
+
+const KEY = 'lookr-lang';
+
+function stored(): Lang | undefined {
+  try {
+    const v = localStorage.getItem(KEY);
+    return v && v in LANGS ? (v as Lang) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The language of the browser, from the list of languages the person prefers. */
+export function browserLang(): Lang {
+  const list = typeof navigator === 'undefined' ? [] : navigator.languages?.length ? navigator.languages : [navigator.language];
+  for (const l of list) {
+    const code = l?.toLowerCase().split('-')[0];
+    if (code && code in LANGS) return code as Lang;
+  }
+  return 'en';
+}
+
+export let lang: Lang = stored() ?? browserLang();
+export let t: Strings = LANGS[lang];
+
+/** Changes the language; `remember` keeps the choice on this device. */
+export function setLang(next: Lang, remember = true): void {
+  lang = next;
+  t = LANGS[next];
+  if (remember) {
+    try {
+      localStorage.setItem(KEY, next);
+    } catch {
+      // Private mode: the choice lasts until the page is closed.
+    }
+  }
+  applyDocument();
+}
+
+/** The page's own language, title and description follow the interface. */
+export function applyDocument(): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.lang = lang;
+  document.title = t.app.title;
+  document.querySelector('meta[name="description"]')?.setAttribute('content', t.app.description);
+}

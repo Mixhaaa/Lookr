@@ -1,11 +1,22 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Analysis, Field, Kind } from '../src/core';
+import { analyzeFile, bytesSource, type Analysis, type Field, type Kind } from '../src/core';
 
 export const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'generated');
 
-export const FIXTURE_NAMES = readdirSync(FIXTURES).filter((n) => /\.(jpe?g|png|webp)$/i.test(n)).sort();
+export const FIXTURE_NAMES = readdirSync(FIXTURES).filter((n) => /\.(jpe?g|png|webp|gif|svgz?|heic|avif|mp4|mov)$/i.test(n)).sort();
+
+/** Fixtures Pillow can open, for the independent checks. */
+export const PILLOW_NAMES = FIXTURE_NAMES.filter((n) => /\.(jpe?g|png|webp|gif)$/i.test(n));
+
+/** HEIF/AVIF images and videos, checked with ffmpeg, Pillow and libheif. */
+export const MEDIA_NAMES = FIXTURE_NAMES.filter((n) => /\.(heic|avif|mp4|mov)$/i.test(n));
+
+/** Analyzes any fixture, videos included (they are read the way the app reads them). */
+export function analyzeBytes(bytes: Uint8Array, keepBytes = true): Promise<Analysis> {
+  return analyzeFile(bytesSource(bytes), { keepBytes });
+}
 
 export function load(name: string): Uint8Array {
   return new Uint8Array(readFileSync(join(FIXTURES, name)));

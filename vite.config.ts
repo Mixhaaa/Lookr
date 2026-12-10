@@ -12,6 +12,8 @@ const CSP = [
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self' blob: data:",
+  // Video previews of the files you choose.
+  "media-src 'self' blob:",
   "font-src 'self'",
   "connect-src 'none'",
   "worker-src 'self'",
@@ -25,11 +27,28 @@ function cspPlugin(): Plugin {
   return {
     name: 'lookr-csp',
     apply: 'build',
+    transformIndexHtml: {
+      // After Vite's own changes, so the hashes match the inline scripts as published (the theme script).
+      order: 'post',
+      handler(html) {
+        const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+          (m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`,
+        );
+        const csp = CSP.replace("script-src 'self'", ["script-src 'self'", ...hashes].join(' '));
+        return html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`);
+      },
+    },
+  };
+}
+
+// The address of the published site, for the link previews of social networks (they need absolute
+// URLs). The GitHub Pages workflow sets it; a local build uses relative ones.
+function siteUrlPlugin(): Plugin {
+  const url = process.env.VITE_SITE_URL ? process.env.VITE_SITE_URL.replace(/\/?$/, '/') : './';
+  return {
+    name: 'lookr-site-url',
     transformIndexHtml(html) {
-      return html.replace(
-        '<meta charset="UTF-8" />',
-        `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`,
-      );
+      return html.replaceAll('__SITE_URL__', url);
     },
   };
 }
@@ -73,7 +92,7 @@ function serviceWorkerPlugin(): Plugin {
 export default defineConfig({
   // Relative paths so the site works on GitHub Pages under any repository name.
   base: './',
-  plugins: [preact(), cspPlugin(), serviceWorkerPlugin()],
+  plugins: [preact(), siteUrlPlugin(), cspPlugin(), serviceWorkerPlugin()],
   build: {
     target: 'es2022',
     sourcemap: false,
