@@ -104,6 +104,7 @@ with tempfile.TemporaryDirectory() as tmp:
         'detach': [run('pdfdetach', '-list', orig).stdout.decode(), run('pdfdetach', '-list', clean).stdout.decode()],
         'pdfinfo': info.stdout.decode('utf-8', 'replace'),
         'pdfinfoErrors': info.stderr.decode('utf-8', 'replace'),
+        'pdfinfoErrorsBefore': run('pdfinfo', orig).stderr.decode('utf-8', 'replace'),
         'before': a,
         'after': b,
         'photosBefore': photos(orig, tmp, 'a'),
@@ -136,6 +137,7 @@ interface Compared {
   detach: string[];
   pdfinfo: string;
   pdfinfoErrors: string;
+  pdfinfoErrorsBefore: string;
   before: Read;
   after: Read;
   photosBefore: Photo[];
@@ -248,10 +250,17 @@ describe('cleaning a PDF', () => {
       expect(out.minerSame, name).toBe(true);
       expect(out.pypdfTextSame, name).toBe(true);
       expect(out.pageCount[1], name).toBe(out.pageCount[0]);
-      expect(out.detach[1], name).toBe(out.detach[0]);
+      // The attachments stay, under the same names; only the folders in front of a name go
+      // (C:\Users\maría\Desktop\plano-piso.dwg becomes plano-piso.dwg).
+      const fileNames = (list: string) => list.replace(/^(\d+: ).*[\\/]/gm, '$1');
+      expect(fileNames(out.detach[1]), name).toBe(fileNames(out.detach[0]));
+      expect(out.detach[1], name).not.toMatch(/Users|Desktop/);
       expect(out.after.attachments, name).toEqual(out.before.attachments);
       expect(out.pdfinfo, name).not.toMatch(/^(Author|Title|Creator|Producer|CreationDate|ModDate|Subject|Keywords):/m);
-      expect(out.pdfinfoErrors, name).toBe(name === 'letter-pdfa.pdf' ? 'Syntax Error: Bad bounding box for annotation\n' : '');
+      // poppler finds nothing wrong that it did not find in the original. (LibreOffice's PDF/A has a comment
+      // with a bad box; how poppler words that depends on its version.)
+      const complaints = (s: string) => s.split('\n').filter(Boolean);
+      expect(complaints(out.pdfinfoErrors).filter((line) => !complaints(out.pdfinfoErrorsBefore).includes(line)), name).toEqual([]);
       // Comments stay, with their text, signed `Author` and without dates.
       expect(out.after.annots.length, name).toBe(out.before.annots.length);
       for (const [i, x] of out.after.annots.entries()) {
