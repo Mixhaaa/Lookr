@@ -26,6 +26,10 @@ export const EXTENSIONS: Record<Format, string> = {
   docx: 'docx',
   xlsx: 'xlsx',
   pptx: 'pptx',
+  pdf: 'pdf',
+  odt: 'odt',
+  ods: 'ods',
+  odp: 'odp',
 };
 
 export const MIME: Record<Format, string> = {
@@ -44,6 +48,10 @@ export const MIME: Record<Format, string> = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  pdf: 'application/pdf',
+  odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  odp: 'application/vnd.oasis.opendocument.presentation',
 };
 
 type Described = Pick<Analysis, 'format' | 'media' | 'mime' | 'ext' | 'label'>;

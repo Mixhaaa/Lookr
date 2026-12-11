@@ -26,8 +26,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: pip install -r scripts/requirements.txt
-      # ffmpeg checks the cleaned videos and HEIF pictures.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends imagemagick ffmpeg
+      # ffmpeg checks the cleaned videos and HEIF pictures; poppler draws and reads the cleaned PDFs.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends imagemagick ffmpeg poppler-utils
 
       - run: npm ci
       - run: npm run typecheck

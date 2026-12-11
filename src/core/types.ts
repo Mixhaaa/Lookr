@@ -1,7 +1,7 @@
 // Shared types for the analysis and cleaning engine.
 
 /** Formats Lookr can clean. Any other file can still be inspected (see `inspectOther`). */
-export type Format = 'jpeg' | 'png' | 'webp' | 'gif' | 'svg' | 'heic' | 'avif' | 'mp4' | 'mov' | 'mp3' | 'flac' | 'wav' | 'docx' | 'xlsx' | 'pptx';
+export type Format = 'jpeg' | 'png' | 'webp' | 'gif' | 'svg' | 'heic' | 'avif' | 'mp4' | 'mov' | 'mp3' | 'flac' | 'wav' | 'docx' | 'xlsx' | 'pptx' | 'pdf' | 'odt' | 'ods' | 'odp';
 
 /** What a file holds, for the words used about it: a picture, a video, a sound or a document. */
 export type Media = 'image' | 'video' | 'audio' | 'document';
@@ -198,7 +198,11 @@ export type WarningCode =
   /** The file ends early, inside its image or sound data: what is there is kept as it is. */
   | 'truncated'
   /** A document with macros: code that can run when it is opened. Cleaning does not remove it. */
-  | 'macros';
+  | 'macros'
+  /** A PDF with JavaScript, which a reader can run when it is opened. Cleaning does not remove it. */
+  | 'javascript'
+  /** A PDF with files attached: they are kept as they are, with their own metadata. */
+  | 'attachments';
 
 /** Something sensitive found in the content of a file (not in its metadata). */
 export interface ContentFinding {
@@ -303,6 +307,17 @@ export class CorruptFileError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'CorruptFileError';
+  }
+}
+
+/**
+ * A file that cannot be cleaned without breaking it: encrypted (the password would be needed) or
+ * digitally signed (any change breaks the signature). It can still be inspected.
+ */
+export class ProtectedFileError extends Error {
+  constructor(public readonly reason: 'encrypted' | 'signed') {
+    super(reason === 'encrypted' ? 'The file is encrypted' : 'The file is signed');
+    this.name = 'ProtectedFileError';
   }
 }
 

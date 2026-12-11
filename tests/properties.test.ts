@@ -75,13 +75,18 @@ describe.each(FIXTURE_NAMES)('%s', (name) => {
 
 describe('formats', () => {
   it('rejects files it does not handle, naming the format', () => {
-    const pdf = new TextEncoder().encode('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n');
-    expect(() => analyze(pdf)).toThrow(UnsupportedFormatError);
+    const tiff = new Uint8Array([0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 0, 0]);
+    expect(() => analyze(tiff)).toThrow(UnsupportedFormatError);
     try {
-      analyze(pdf);
+      analyze(tiff);
     } catch (e) {
-      expect((e as UnsupportedFormatError).detected).toBe('pdf');
+      expect((e as UnsupportedFormatError).detected).toBe('tiff');
     }
     expect(() => analyze(new Uint8Array([1, 2, 3]))).toThrow(UnsupportedFormatError);
+  });
+
+  it('calls a PDF with no document in it damaged', () => {
+    const pdf = new TextEncoder().encode('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n');
+    expect(() => analyze(pdf)).toThrow(CorruptFileError);
   });
 });

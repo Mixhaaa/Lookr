@@ -49,31 +49,31 @@ const MAIN_TYPES: Record<string, Variant> = {
 
 const GROUP: Group = 'Office';
 /** Who commented or changed the text becomes this, as in Office's own "remove personal information". */
-const ANON = 'Author';
+export const ANON = 'Author';
 const ANON_INITIALS = 'A';
 /** For a date Office needs: the date ZIP files use for "no date". Dates that can be left out are. */
-const NO_DATE = '1980-01-01T00:00:00Z';
-const isNoDate = (v: string) => v.startsWith('1980-01-01T00:00:00');
+export const NO_DATE = '1980-01-01T00:00:00Z';
+export const isNoDate = (v: string) => v.startsWith('1980-01-01T00:00:00');
 /** DOS date of 1980-01-01, and time 00:00, in ZIP headers. */
-const ZIP_NO_DATE = 0x21;
+export const ZIP_NO_DATE = 0x21;
 
-const PART_LIMIT = 128 * 1024 * 1024;
-const XML_BUDGET = 256 * 1024 * 1024;
-const PHOTO_BUDGET = 200 * 1024 * 1024;
-const SCAN_BUDGET = 32 * 1024 * 1024;
-const PREVIEW_LIMIT = 2 * 1024 * 1024;
+export const PART_LIMIT = 128 * 1024 * 1024;
+export const XML_BUDGET = 256 * 1024 * 1024;
+export const PHOTO_BUDGET = 200 * 1024 * 1024;
+export const SCAN_BUDGET = 32 * 1024 * 1024;
+export const PREVIEW_LIMIT = 2 * 1024 * 1024;
 /** A workbook inside a chart inside a presentation is as deep as it goes. */
 const MAX_DEPTH = 2;
 
-const PHOTO = /\.(jpe?g|png|webp|gif)$/i;
+export const PHOTO = /\.(jpe?g|png|webp|gif)$/i;
 const PACKAGE = /\.(docx|docm|xlsx|xlsm|pptx|pptm)$/i;
-const IMAGE_MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
+export const IMAGE_MIME: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
 
 // ---------- XML, read and edited as text ----------
 
-type Encoding = 'utf8' | 'utf8-bom' | 'utf16le' | 'utf16be';
+export type Encoding = 'utf8' | 'utf8-bom' | 'utf16le' | 'utf16be';
 
-function decodeXml(b: Uint8Array): { text: string; enc: Encoding } {
+export function decodeXml(b: Uint8Array): { text: string; enc: Encoding } {
   if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return { text: decodeStrict(b.subarray(3)), enc: 'utf8-bom' };
   if (b[0] === 0xff && b[1] === 0xfe) return { text: decodeUtf16(b.subarray(2, b.length - (b.length % 2)), true), enc: 'utf16le' };
   if (b[0] === 0xfe && b[1] === 0xff) return { text: decodeUtf16(b.subarray(2, b.length - (b.length % 2)), false), enc: 'utf16be' };
@@ -86,7 +86,7 @@ function decodeStrict(b: Uint8Array): string {
   return decodeUtf8(b);
 }
 
-function encodeXml(text: string, enc: Encoding): Uint8Array {
+export function encodeXml(text: string, enc: Encoding): Uint8Array {
   if (enc === 'utf8') return utf8Encoder.encode(text);
   if (enc === 'utf8-bom') return concat([new Uint8Array([0xef, 0xbb, 0xbf]), utf8Encoder.encode(text)]);
   const le = enc === 'utf16le';
@@ -101,7 +101,7 @@ function encodeXml(text: string, enc: Encoding): Uint8Array {
   return out;
 }
 
-interface Attr {
+export interface Attr {
   name: string;
   value: string;
   /** ` name="value"`, with the space before it. */
@@ -111,7 +111,7 @@ interface Attr {
   valueTo: number;
 }
 
-interface Tag {
+export interface Tag {
   name: string;
   from: number;
   to: number;
@@ -122,7 +122,7 @@ interface Tag {
 const TAG = /<([A-Za-z_][\w.:-]*)((?:\s+[\w.:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y;
 const ATTR = /\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
-const localName = (n: string) => n.slice(n.indexOf(':') + 1);
+export const localName = (n: string) => n.slice(n.indexOf(':') + 1);
 
 function tagAt(xml: string, at: number): Tag | undefined {
   TAG.lastIndex = at;
@@ -143,7 +143,7 @@ function tagAt(xml: string, at: number): Tag | undefined {
 const isSpace = (c: number) => c === 32 || c === 9 || c === 10 || c === 13;
 
 /** Start tags with this local name, whatever their prefix (`<comment`, `<w:comment`, `<x:comment`). */
-function tagsNamed(xml: string, local: string): Tag[] {
+export function tagsNamed(xml: string, local: string): Tag[] {
   const out: Tag[] = [];
   const re = new RegExp(`<(?:[\\w.-]+:)?${local}(?=[\\s/>])`, 'g');
   for (let m = re.exec(xml); m; m = re.exec(xml)) {
@@ -172,10 +172,10 @@ function tagsWith(xml: string, local: string): Tag[] {
   return out;
 }
 
-const attrOf = (t: Tag, local: string) => t.attrs.find((a) => localName(a.name) === local);
+export const attrOf = (t: Tag, local: string) => t.attrs.find((a) => localName(a.name) === local);
 
 /** Where an element ends, after its closing tag: elements of the same name inside it are skipped. */
-function elementEnd(xml: string, t: Tag): number {
+export function elementEnd(xml: string, t: Tag): number {
   if (t.selfClosing) return t.to;
   let depth = 1;
   for (let i = xml.indexOf(t.name, t.to); i >= 0; i = xml.indexOf(t.name, i + t.name.length)) {
@@ -195,25 +195,25 @@ function elementEnd(xml: string, t: Tag): number {
 }
 
 /** Where the closing tag of an element starts (its own, not its parent's right after it). */
-function closeStart(xml: string, t: Tag): number {
+export function closeStart(xml: string, t: Tag): number {
   return t.selfClosing ? -1 : xml.lastIndexOf('</', elementEnd(xml, t) - 1);
 }
 
-function innerText(xml: string, t: Tag): string {
+export function innerText(xml: string, t: Tag): string {
   if (t.selfClosing) return '';
   const close = closeStart(xml, t);
   if (close < t.to) return '';
   return decodeEntities(xml.slice(t.to, close).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')).trim();
 }
 
-interface Splice {
+export interface Splice {
   from: number;
   to: number;
   text: string;
 }
 
 /** Applies splices made on the same text; one inside another that is applied is left out. */
-function applySplices(s: string, list: Splice[]): string {
+export function applySplices(s: string, list: Splice[]): string {
   if (!list.length) return s;
   const sorted = [...list].sort((a, b) => a.from - b.from || b.to - a.to);
   let out = '';
@@ -226,13 +226,13 @@ function applySplices(s: string, list: Splice[]): string {
   return out + s.slice(at);
 }
 
-const remove = (from: number, to: number): Splice => ({ from, to, text: '' });
-const setValue = (a: Attr, text: string): Splice => ({ from: a.valueFrom, to: a.valueTo, text });
+export const remove = (from: number, to: number): Splice => ({ from, to, text: '' });
+export const setValue = (a: Attr, text: string): Splice => ({ from: a.valueFrom, to: a.valueTo, text });
 
 // ---------- parts and relationships ----------
 
-const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/') + 1);
-const baseOf = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+export const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/') + 1);
+export const baseOf = (p: string) => p.slice(p.lastIndexOf('/') + 1);
 const relsOf = (part: string) => `${dirOf(part)}_rels/${baseOf(part)}.rels`;
 
 /** The part a relationships file belongs to: `word/_rels/document.xml.rels` → `word/document.xml`. */
@@ -250,7 +250,7 @@ function normalizePath(path: string): string {
   return out.join('/');
 }
 
-function decodePath(s: string): string {
+export function decodePath(s: string): string {
   try {
     return decodeURIComponent(s);
   } catch {
@@ -280,12 +280,12 @@ interface Rel {
 }
 
 /** A target that is a file on someone's computer: `file:///C:/Users/…`, `\\server\…`, `/Users/…`. */
-const LOCAL_PATH = /^(file:|[a-z]:[\\/]|\\\\|\/(users|home|volumes)\/|~\/)/i;
+export const LOCAL_PATH = /^(file:|[a-z]:[\\/]|\\\\|\/(users|home|volumes)\/|~\/)/i;
 
 /** Dates as shown: `2026-05-01 10:30 UTC`. */
-const showDate = (v: string) => v.replace('T', ' ').replace(/(:\d\d)(\.\d+)?Z$/, '$1 UTC').replace(/(:\d\d)\.\d+$/, '$1');
+export const showDate = (v: string) => v.replace('T', ' ').replace(/(:\d\d)(\.\d+)?Z$/, '$1 UTC').replace(/(:\d\d)\.\d+$/, '$1');
 
-function dateRange(dates: string[]): string {
+export function dateRange(dates: string[]): string {
   const sorted = dates.filter((d) => d && !isNoDate(d)).sort();
   if (!sorted.length) return '';
   const a = showDate(sorted[0]);
@@ -294,28 +294,28 @@ function dateRange(dates: string[]): string {
 }
 
 /** Names with how many times each appears: `María López (3), Juan (1)`. */
-function countNames(names: string[]): string {
+export function countNames(names: string[]): string {
   const counts = new Map<string, number>();
   for (const n of names) if (n.trim()) counts.set(n.trim(), (counts.get(n.trim()) ?? 0) + 1);
   return [...counts].map(([n, c]) => (c > 1 ? `${n} (${c})` : n)).join(', ');
 }
 
-const isPerson = (name: string) => !!name.trim() && name !== ANON && !/^tc=\{[0-9a-f-]+\}$/i.test(name);
+export const isPerson = (name: string) => !!name.trim() && name !== ANON && !/^tc=\{[0-9a-f-]+\}$/i.test(name);
 
 // ---------- the document ----------
 
-type Removed = (id: string) => boolean;
+export type Removed = (id: string) => boolean;
 /** Edits of one part: splices on its original text, for the fields that are removed. */
-type Editor = (xml: string, removed: Removed, dropped: Set<string>) => Splice[];
+export type Editor = (xml: string, removed: Removed, dropped: Set<string>) => Splice[];
 
-interface XmlPart {
+export interface XmlPart {
   entry: ZipEntry;
   text: string;
   enc: Encoding;
   editors: Editor[];
 }
 
-interface Inner {
+export interface Inner {
   entry: ZipEntry;
   bytes: Uint8Array;
   parsed: ParsedFile;
@@ -323,7 +323,7 @@ interface Inner {
   prefix: string;
 }
 
-const ALL: Removed = () => true;
+export const ALL: Removed = () => true;
 
 /** Opens an Office file. Undefined when it is another kind of ZIP (or an Office file it cannot clean). */
 export async function loadOffice(src: Source, parsePhoto: PhotoParser, maxSize: number, depth = 0): Promise<ParsedFile | undefined> {
@@ -784,7 +784,7 @@ export async function loadOffice(src: Source, parsePhoto: PhotoParser, maxSize: 
 const METADATA_PART = /^(docprops\/|docmetadata\/|_xmlsignatures\/|word\/people\.xml$|xl\/persons\/|ppt\/(authors|commentauthors)\.xml$)/;
 
 /** Elements directly inside an element. */
-function childElements(xml: string, parent: Tag): Tag[] {
+export function childElements(xml: string, parent: Tag): Tag[] {
   const end = elementEnd(xml, parent);
   const out: Tag[] = [];
   let at = parent.to;
@@ -811,7 +811,7 @@ function innerTexts(xml: string, parent: Tag, local: string): string[] {
 // ---------- people ----------
 
 /** Names and dates of comments and changes, gathered from all the parts that hold them. */
-class People {
+export class People {
   commentNames: string[] = [];
   commentDates: string[] = [];
   commentParts: string[] = [];
@@ -1052,13 +1052,13 @@ async function powerPointPeople(byKey: Map<string, ZipEntry>, readXml: ReadXml, 
   }
 }
 
-function escapeText(s: string): string {
+export function escapeText(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 // ---------- writing the ZIP archive ----------
 
-interface OutEntry {
+export interface OutEntry {
   e: ZipEntry;
   /** The compressed data: new bytes, or the original ones (a range of the original file). */
   data: OutputPart;
@@ -1074,16 +1074,16 @@ interface OutEntry {
 }
 
 /** Extra fields with dates (extended timestamps, NTFS times, Unix times and owner). */
-const TIME_EXTRAS = new Set([0x5455, 0x000a, 0x5855, 0x7855, 0x7875, 0x000d]);
+export const TIME_EXTRAS = new Set([0x5455, 0x000a, 0x5855, 0x7855, 0x7875, 0x000d]);
 
-function extraIds(x: Uint8Array): number[] {
+export function extraIds(x: Uint8Array): number[] {
   const ids: number[] = [];
   for (let p = 0; p + 4 <= x.length; p += 4 + u16le(x, p + 2)) ids.push(u16le(x, p));
   return ids;
 }
 
 /** The extra fields to write again: never the ZIP64 one (written anew when needed), nor dates when they go. */
-function keepExtras(x: Uint8Array, datesGo: boolean): Uint8Array {
+export function keepExtras(x: Uint8Array, datesGo: boolean): Uint8Array {
   const parts: Uint8Array[] = [];
   for (let p = 0; p + 4 <= x.length; ) {
     const id = u16le(x, p);
@@ -1095,7 +1095,7 @@ function keepExtras(x: Uint8Array, datesGo: boolean): Uint8Array {
   return concat(parts);
 }
 
-const u32 = (n: number) => {
+export const u32 = (n: number) => {
   const b = new Uint8Array(4);
   new DataView(b.buffer).setUint32(0, n >>> 0, true);
   return b;
@@ -1115,7 +1115,7 @@ function zip64Extra(values: number[]): Uint8Array {
 
 const MAX32 = 0xffffffff;
 
-function buildZip(list: OutEntry[], comment: Uint8Array, prefix: OutputPart[], suffix: OutputPart[]): Patched {
+export function buildZip(list: OutEntry[], comment: Uint8Array, prefix: OutputPart[], suffix: OutputPart[]): Patched {
   const parts: OutputPart[] = [];
   let pos = 0;
   const push = (p: OutputPart) => {

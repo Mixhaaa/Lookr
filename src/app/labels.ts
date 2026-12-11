@@ -71,6 +71,8 @@ export const FAMILY_ICONS: Record<FileFamily, IconC> = {
 export const PRIVACY_KINDS: Kind[] = ['location', 'device', 'author', 'dates', 'description', 'software', 'camera', 'thumbnail', 'hidden', 'other'];
 export const AI_KINDS: Kind[] = ['c2pa', 'ai-params', 'ai-label'];
 
+const ODF_KEYS: Record<string, string> = { 'dc:creator': 'LastAuthor', 'dc:subject': 'Subject' };
+
 let indexFor: Strings | undefined;
 let lowerKeys = new Map<string, string>();
 
@@ -80,6 +82,9 @@ export function fieldLabel(f: Field): string {
   // Microsoft's sensitivity labels: MSIP_Label_<id>_Owner, _SetDate, _Name…
   const msip = /^MSIP_Label_[\w-]+?_(Enabled|SetDate|Method|Name|SiteId|ActionId|ContentBits|Owner|Application|Extended_MSFT_Method)$/.exec(f.key);
   if (msip) return `${t.keys['LabelInfo']} · ${msip[1]}`;
+  // In OpenDocument, dc:creator is whoever saved it last (the first author is meta:initial-creator),
+  // and dc:subject is the subject (elsewhere, in XMP, it holds the keywords).
+  if (f.group === 'OpenDocument' && ODF_KEYS[f.key]) return t.keys[ODF_KEYS[f.key]];
   const exact = t.keys[f.key];
   if (exact) return exact;
   if (indexFor !== t) {

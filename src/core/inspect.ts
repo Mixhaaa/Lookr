@@ -327,7 +327,7 @@ export const OFFICE_APP: Record<string, Kind> = {
   PresentationFormat: 'technical',
   DocSecurity: 'technical',
 };
-const ODF_META: Record<string, Kind> = {
+export const ODF_META: Record<string, Kind> = {
   'meta:initial-creator': 'author',
   'dc:creator': 'author',
   'meta:printed-by': 'author',

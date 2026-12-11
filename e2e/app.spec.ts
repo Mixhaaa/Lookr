@@ -134,21 +134,39 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
 test('several files: the ones Lookr cleans go in one ZIP, the others are inspected', async ({ page }) => {
   await page.goto('./');
-  await page.locator('input[type=file]').first().setInputFiles([example('camera.jpg'), example('ai-comfyui.png'), example('informe.pdf')]);
-  await expect(page.locator('.card')).toHaveCount(3);
+  await page
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles([example('camera.jpg'), example('ai-comfyui.png'), example('informe.pdf'), fixture('other/protected.pdf'), fixture('other/letter.odt')]);
+  await expect(page.locator('.card')).toHaveCount(5);
   await expect(page.locator('.card.reading')).toHaveCount(0);
-  const pdf = page.locator('.card.inspect');
-  await expect(pdf).toContainText('informe.pdf');
-  await expect(pdf.getByText('Solo revisar')).toBeVisible();
-  await expect(pdf.getByText(/Cómo limpiarlo/)).toBeVisible();
+  // An encrypted PDF cannot be cleaned: it is inspected, and the card says why.
+  const locked = page.locator('.card.inspect');
+  await expect(locked).toHaveCount(1);
+  await expect(locked).toContainText('protected.pdf');
+  await expect(locked.getByText('Solo revisar')).toBeVisible();
+  await expect(locked.getByText(/Está cifrado/)).toHaveCount(1);
+  await expect(locked.getByText(/Cómo limpiarlo/)).toBeVisible();
+  const pdf = page.locator('.card', { hasText: 'informe.pdf' });
+  await expect(pdf.getByText('Autor', { exact: true }).first()).toBeVisible();
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Limpiar 2 y descargar ZIP' }).click();
+  const letter = page.locator('.card', { hasText: 'letter.odt' });
+  await letter.getByRole('button', { name: 'Ver todos los datos' }).click();
+  await expect(letter.getByText('Impresora', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Limpiar 4 y descargar ZIP' }).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe('archivos-limpios.zip');
   const files = unzipSync(new Uint8Array(readFileSync(await file.path())));
-  expect(Object.keys(files).sort()).toEqual(['ai-comfyui-limpia.png', 'camera-limpia.jpg']);
+  expect(Object.keys(files).sort()).toEqual(['ai-comfyui-limpia.png', 'camera-limpia.jpg', 'informe-limpia.pdf', 'letter-limpia.odt']);
+  // The clean letter is still an OpenDocument package: its mimetype first, and no signature.
+  const odt = unzipSync(files['letter-limpia.odt']);
+  expect(Object.keys(odt)[0]).toBe('mimetype');
+  expect(Object.keys(odt)).not.toContain('META-INF/documentsignatures.xml');
   expect(contains(files['camera-limpia.jpg'], 'Canon')).toBe(false);
   expect(contains(files['ai-comfyui-limpia.png'], 'AIza')).toBe(false);
+  for (const secret of ['Canon', 'Old Producer', 'Juan P', 'MARIA-PC']) expect(contains(files['informe-limpia.pdf'], secret), secret).toBe(false);
+  await expect(pdf.getByText(/Contenido idéntico/)).toBeVisible();
+  await expect(letter.getByText(/Contenido idéntico/)).toBeVisible();
   await expectAccessible(page);
 });
 

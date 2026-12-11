@@ -14,6 +14,7 @@ import io
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import tempfile
@@ -2013,6 +2014,450 @@ def make_office_documents():
     make_office_pptx()
 
 
+# ---------- PDF files that Lookr cleans ----------
+
+PDF_XMP = xmp_packet('''  <rdf:Description rdf:about=""
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/"
+    xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
+   <dc:creator><rdf:Seq><rdf:li>Mar\u00eda L\u00f3pez</rdf:li></rdf:Seq></dc:creator>
+   <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Informe de gastos</rdf:li></rdf:Alt></dc:title>
+   <xmp:CreatorTool>Microsoft\u00ae Word para Microsoft 365</xmp:CreatorTool>
+   <xmp:CreateDate>2026-05-01T10:20:30+02:00</xmp:CreateDate>
+   <xmpMM:DocumentID>uuid:6c1e4a52-8a3b-4f7e-9d21-0b5c3e7f9a10</xmpMM:DocumentID>
+   <pdf:Producer>Microsoft\u00ae Word para Microsoft 365</pdf:Producer>
+  </rdf:Description>''')
+
+
+def png_up_rows(rows):
+    """Rows with the PNG `Up` predictor, as cross-reference streams use it."""
+    out = b''
+    prev = bytes(len(rows[0]))
+    for r in rows:
+        out += b'\x02' + bytes((a - b) & 255 for a, b in zip(r, prev))
+        prev = r
+    return out
+
+
+def make_report_pdf():
+    """A report made with reportlab and edited with pypdf: comments, a link to a file of the computer,
+    an attachment, XMP, a page thumbnail, Illustrator's private data, and a second save appended
+    to the first one (with a comment that was deleted, but is still in the file)."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.annotations import FreeText, Text
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject, NumberObject, TextStringObject
+
+    photo = open(os.path.join(OUT, 'camera.jpg'), 'rb').read()
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4, invariant=1)
+    c.setTitle('Informe de gastos')
+    c.setAuthor('Mar\u00eda L\u00f3pez')
+    c.setSubject('Gastos de mayo')
+    c.setKeywords('gastos, mayo, equipo')
+    c.setCreator('Microsoft\u00ae Word para Microsoft 365')
+    c.setFont('Helvetica-Bold', 18)
+    c.drawString(72, 770, 'Informe de gastos de mayo')
+    c.setFont('Helvetica', 11)
+    c.drawString(72, 745, 'Resumen de los gastos del equipo durante el mes de mayo.')
+    c.setFont('Helvetica', 8)
+    c.drawString(72, 728, 'Clave para el script de exportacion: ' + FAKE_OPENAI_KEY)
+    c.drawImage(ImageReader(io.BytesIO(photo)), 72, 480, width=240, height=180)
+    c.setFont('Helvetica', 11)
+    c.drawString(72, 455, 'Foto de la cena del equipo.')
+    c.drawString(72, 420, 'Anexo con las facturas')
+    c.showPage()
+    c.setFont('Helvetica', 11)
+    for i, line in enumerate(['Transporte: 120,50 EUR', 'Comidas: 86,20 EUR', 'Material: 42,00 EUR', 'Total: 248,70 EUR']):
+        c.drawString(72, 770 - 18 * i, line)
+    c.showPage()
+    c.save()
+
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(buf.getvalue())))
+    w.add_metadata({
+        '/Producer': 'Microsoft\u00ae Word para Microsoft 365',
+        '/CreationDate': "D:20260501102030+02'00'",
+        '/ModDate': "D:20260501110000+02'00'",
+        '/Company': 'Fotos Mar\u00eda SL',
+    })
+    note = w.add_annotation(0, Text(rect=(420, 700, 440, 720), text='Revisa estos importes antes del lunes', open=False))
+    note[NameObject('/T')] = TextStringObject('Juan P\u00e9rez')
+    note[NameObject('/M')] = TextStringObject('D:20260502090000Z')
+    note[NameObject('/CreationDate')] = TextStringObject('D:20260502085500Z')
+    done = w.add_annotation(0, FreeText(text='Comprobado', rect=(420, 640, 540, 660)))
+    done[NameObject('/T')] = TextStringObject('Ana Ruiz')
+    done[NameObject('/M')] = TextStringObject('D:20260502100000Z')
+    w.add_annotation(0, DictionaryObject({
+        NameObject('/Type'): NameObject('/Annot'),
+        NameObject('/Subtype'): NameObject('/Link'),
+        NameObject('/Rect'): ArrayObject([FloatObject(72), FloatObject(415), FloatObject(240), FloatObject(432)]),
+        NameObject('/Border'): ArrayObject([NumberObject(0), NumberObject(0), NumberObject(0)]),
+        NameObject('/A'): DictionaryObject({
+            NameObject('/S'): NameObject('/GoToR'),
+            NameObject('/F'): TextStringObject('C:\\Users\\maria\\Documents\\facturas-mayo.pdf'),
+            NameObject('/D'): ArrayObject([NumberObject(0), NameObject('/Fit')]),
+        }),
+    }))
+    w.add_attachment('notas.txt', 'Pendiente: la factura del taxi.\n'.encode())
+    for spec in w._root_object['/Names']['/EmbeddedFiles']['/Names'][1::2]:
+        ef = spec.get_object()['/EF']['/F'].get_object()
+        ef[NameObject('/Params')] = DictionaryObject({
+            NameObject('/CreationDate'): TextStringObject('D:20260430183000+02\'00\''),
+            NameObject('/ModDate'): TextStringObject('D:20260430184500+02\'00\''),
+            NameObject('/Size'): NumberObject(32),
+        })
+    meta = DecodedStreamObject()
+    meta.set_data(PDF_XMP)
+    meta.update({NameObject('/Type'): NameObject('/Metadata'), NameObject('/Subtype'): NameObject('/XML')})
+    w._root_object[NameObject('/Metadata')] = w._add_object(meta)
+    page = w.pages[0]
+    # A thumbnail of the page, drawn before the photo was put in.
+    tw, th = 24, 34
+    thumb = DecodedStreamObject()
+    thumb.set_data(bytes([200, 210, 220]) * (tw * th))
+    thumb.update({NameObject('/Width'): NumberObject(tw), NameObject('/Height'): NumberObject(th), NameObject('/ColorSpace'): NameObject('/DeviceRGB'), NameObject('/BitsPerComponent'): NumberObject(8)})
+    page[NameObject('/Thumb')] = w._add_object(thumb.flate_encode())
+    # What Illustrator keeps to open the file as its own: here, a few bytes with a path in them.
+    private = DecodedStreamObject()
+    private.set_data(b'%AI12_CompressedData C:\\Users\\maria\\Desktop\\logo-final.ai')
+    page[NameObject('/PieceInfo')] = DictionaryObject({NameObject('/Illustrator'): DictionaryObject({
+        NameObject('/LastModified'): TextStringObject("D:20260429170000+02'00'"),
+        NameObject('/Private'): DictionaryObject({NameObject('/AIPrivateData1'): w._add_object(private)}),
+    })})
+    page[NameObject('/LastModified')] = TextStringObject("D:20260429170000+02'00'")
+    first = io.BytesIO()
+    w.write(first)
+
+    # A second save, appended: a new title, and Ana's comment deleted (it stays in the first save).
+    w2 = PdfWriter(io.BytesIO(first.getvalue()), incremental=True)
+    w2.add_metadata({'/Title': 'Informe de gastos (final)', '/ModDate': "D:20260503120000+02'00'"})
+    page = w2.pages[0]
+    page[NameObject('/Annots')] = ArrayObject([a for a in page['/Annots'] if a.get_object().get('/T') != 'Ana Ruiz'])
+    out = io.BytesIO()
+    w2.write(out)
+    write_other('report.pdf', out.getvalue())
+
+
+def make_libreoffice_pdf():
+    """letter.docx exported by LibreOffice as PDF/A-2b, with its comments."""
+    src = os.path.join(OTHER, 'letter.docx')
+    opts = json.dumps({'SelectPdfVersion': {'type': 'long', 'value': '2'}, 'ExportNotes': {'type': 'boolean', 'value': 'true'}})
+    with tempfile.TemporaryDirectory() as tmp:
+        profile = 'file://' + os.path.join(tmp, 'profile')
+        subprocess.run(['soffice', f'-env:UserInstallation={profile}', '--headless', '--convert-to', f'pdf:writer_pdf_Export:{opts}', '--outdir', tmp, src],
+                       check=True, capture_output=True, timeout=300)
+        data = open(os.path.join(tmp, 'letter.pdf'), 'rb').read()
+    write_other('letter-pdfa.pdf', data)
+
+
+def make_compressed_pdf():
+    """A PDF 1.5 as newer programs save it: objects packed in compressed object streams, a
+    cross-reference stream with the PNG predictor, a first page ready for the web (linearized),
+    and a second save appended to the first one."""
+    import zlib
+    jpeg = open(os.path.join(OUT, 'camera.jpg'), 'rb').read()
+    w, h = Image.open(io.BytesIO(jpeg)).size
+    content = (b'BT /F1 16 Tf 72 760 Td (Contrato de alquiler) Tj ET\n'
+               b'BT /F1 9 Tf 72 740 Td [(Token de acceso: ) -300 (' + FAKE_HF_TOKEN.encode() + b')] TJ ET\n'
+               b'q 192 0 0 144 72 560 cm /Im1 Do Q\n')
+    packed = {
+        3: b'<< /Type /Catalog /Pages 4 0 R /Lang (es-ES) >>',
+        4: b'<< /Type /Pages /Kids [5 0 R] /Count 1 >>',
+        5: b'<< /Type /Page /Parent 4 0 R /MediaBox [0 0 595 842] /Contents 8 0 R '
+           b'/Resources << /Font << /F1 7 0 R >> /XObject << /Im1 9 0 R >> >> /Annots [6 0 R 12 0 R] >>',
+        6: b'<< /Type /Annot /Subtype /Text /Rect [500 760 520 780] /T ' + pdf_hex('Juan P\u00e9rez') +
+           b' /Contents (Falta la firma del inquilino) /M (D:20260502090000Z) /Name /Comment >>',
+        7: b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+        11: b'<< /Author ' + pdf_hex('Luc\u00eda G\u00f3mez') + b' /Producer (Old Producer 1.0) /CreationDate (D:20250101090000Z) >>',
+        12: b'<< /Type /Annot /Subtype /FileAttachment /Rect [500 700 520 720] /FS 13 0 R /T (Juan P\\351rez) /Contents (Plano) /M (D:20260502091000Z) >>',
+        13: b'<< /Type /Filespec /F (/C/Users/maria/Desktop/plano-piso.dwg) /UF ' + pdf_hex('C:\\Users\\mar\u00eda\\Desktop\\plano-piso.dwg') +
+            b' /EF << /F 14 0 R >> >>',
+    }
+
+    def objstm(objs):
+        head, body = b'', b''
+        for n in sorted(objs):
+            head += b'%d %d ' % (n, len(body))
+            body += objs[n] + b'\n'
+        data = zlib.compress(head + body)
+        return b'<< /Type /ObjStm /N %d /First %d /Filter /FlateDecode /Length %d >>\nstream\n' % (len(objs), len(head), len(data)) + data + b'\nendstream', sorted(objs)
+
+    zcontent = zlib.compress(content)
+    hint = zlib.compress(bytes(64))
+    attachment = b'DWG fake'
+    plain = {
+        2: b'<< /Length %d /Filter /FlateDecode /S 32 >>\nstream\n' % len(hint) + hint + b'\nendstream',
+        8: b'<< /Length %d /Filter /FlateDecode >>\nstream\n' % len(zcontent) + zcontent + b'\nendstream',
+        9: b'<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length 10 0 R >>\nstream\n' % (w, h) + jpeg + b'\nendstream',
+        10: b'%d' % len(jpeg),
+        14: b'<< /Type /EmbeddedFile /Length %d /Params << /Size %d /CreationDate (D:20260428120000+02\'00\') /ModDate (D:20260428121500+02\'00\') >> >>\nstream\n' % (len(attachment), len(attachment)) + attachment + b'\nendstream',
+    }
+    stm, members = objstm(packed)
+    plain[15] = stm
+
+    def xref_stream(entries, size, extra, at, index):
+        rows = [bytes([t]) + f2.to_bytes(3, 'big') + bytes([f3]) for t, f2, f3 in entries]
+        data = zlib.compress(png_up_rows(rows))
+        return (b'<< /Type /XRef /Size %d /W [1 3 1] /Index [%s] /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 5 >> /Length %d %s >>\nstream\n'
+                % (size, b' '.join(b'%d' % x for x in index), len(data), extra) + data + b'\nendstream')
+
+    # First save, linearized: the linearization dictionary is the first object.
+    lin_placeholder = b'<< /Linearized 1 /L 0000000000 /H [ 0000000000 0000000000 ] /O 5 /E 0000000000 /N 1 /T 0000000000 >>'
+    out = b'%PDF-1.5\n%\xe2\xe3\xcf\xd3\n'
+    offsets = {}
+    offsets[1] = len(out)
+    out += b'1 0 obj\n' + lin_placeholder + b'\nendobj\n'
+    for n in (2, 8, 9, 10, 14, 15):
+        offsets[n] = len(out)
+        out += b'%d 0 obj\n' % n + plain[n] + b'\nendobj\n'
+    xref1 = len(out)
+    offsets[16] = xref1
+    entries = []
+    for n in range(17):
+        if n == 0:
+            entries.append((0, 0, 255))
+        elif n in offsets:
+            entries.append((1, offsets[n], 0))
+        elif n in members:
+            entries.append((2, 15, members.index(n)))
+        else:
+            entries.append((0, 0, 0))
+    ident = b'<6C6F6F6B722D70646631352D746573743A>'[:34] + b'>'
+    trailer1 = b'/Root 3 0 R /Info 11 0 R /ID [<0F1E2D3C4B5A69788796A5B4C3D2E1F0><0F1E2D3C4B5A69788796A5B4C3D2E1F0>]'
+    out += b'16 0 obj\n' + xref_stream(entries, 17, trailer1, xref1, [0, 17]) + b'\nendobj\nstartxref\n%d\n%%%%EOF\n' % xref1
+    first_len = len(out)
+    lin = b'<< /Linearized 1 /L %010d /H [ %010d %010d ] /O 5 /E %010d /N 1 /T %010d >>' % (first_len, offsets[2], len(plain[2]), offsets[15], xref1)
+    assert len(lin) == len(lin_placeholder)
+    out = out.replace(lin_placeholder, lin, 1)
+
+    # Second save: new document information, in a new object stream.
+    info = {11: b'<< /Title (Contrato de alquiler) /Author ' + pdf_hex('Mar\u00eda L\u00f3pez') +
+                b' /Creator (Writer) /Producer (Adobe PDF Library 17.0) /CreationDate (D:20260501102030+02\'00\') /ModDate (D:20260502093000+02\'00\') >>'}
+    stm2, _ = objstm(info)
+    at17 = len(out)
+    out += b'17 0 obj\n' + stm2 + b'\nendobj\n'
+    xref2 = len(out)
+    entries2 = [(2, 17, 0), (1, at17, 0), (1, xref2, 0)]
+    trailer2 = trailer1 + b' /Prev %d' % xref1
+    out += b'18 0 obj\n' + xref_stream(entries2, 19, trailer2, xref2, [11, 1, 17, 2]) + b'\nendobj\nstartxref\n%d\n%%%%EOF\n' % xref2
+    write_other('compressed.pdf', out)
+
+
+def make_protected_pdfs():
+    """Two PDFs Lookr only inspects: one encrypted (with an owner password), one signed."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    from pypdf import PdfReader, PdfWriter
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4, invariant=1)
+    c.setAuthor('Mar\u00eda L\u00f3pez')
+    c.setTitle('Nomina de mayo')
+    c.drawString(72, 770, 'Nomina de mayo')
+    c.showPage()
+    c.save()
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(buf.getvalue())))
+    w.encrypt(user_password='', owner_password='lookr-owner-only', algorithm='AES-128')
+    out = io.BytesIO()
+    w.write(out)
+    write_other('protected.pdf', out.getvalue())
+
+    content = b'BT /F1 14 Tf 72 760 Td (Contrato firmado) Tj ET'
+    objs = {
+        1: b'<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /SigFlags 3 >> >>',
+        2: b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        3: b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> /Annots [5 0 R] >>',
+        4: b'<< /Length %d >>\nstream\n' % len(content) + content + b'\nendstream',
+        5: b'<< /Type /Annot /Subtype /Widget /FT /Sig /T (Firma1) /Rect [0 0 0 0] /F 132 /P 3 0 R /V 6 0 R >>',
+        6: b'<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /Name ' + pdf_literal('Mar\u00eda L\u00f3pez') +
+           b' /M (D:20260502100000+02\'00\') /ByteRange [0 0 0 0] /Contents <' + b'00' * 64 + b'> >>',
+        7: b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        8: b'<< /Author ' + pdf_literal('Mar\u00eda L\u00f3pez') + b' /Producer (Firmador 2.0) >>',
+    }
+    out = b'%PDF-1.7\n%\xe2\xe3\xcf\xd3\n'
+    offsets = {}
+    for n in sorted(objs):
+        offsets[n] = len(out)
+        out += b'%d 0 obj\n' % n + objs[n] + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 9\n0000000000 65535 f \n' + b''.join(b'%010d 00000 n \n' % offsets[n] for n in range(1, 9))
+    out += b'trailer\n<< /Size 9 /Root 1 0 R /Info 8 0 R >>\nstartxref\n%d\n%%%%EOF\n' % xref
+    write_other('signed.pdf', out)
+
+
+def make_pdfs():
+    make_report_pdf()
+    make_libreoffice_pdf()
+    make_compressed_pdf()
+    make_protected_pdfs()
+
+
+def soffice_save_as(src, ext, tmp):
+    """`src` opened and saved by LibreOffice as `ext` (odt, ods, odp)."""
+    profile = 'file://' + os.path.join(tmp, 'profile')
+    subprocess.run(['soffice', f'-env:UserInstallation={profile}', '--headless', '--convert-to', ext, '--outdir', tmp, src],
+                   check=True, capture_output=True, timeout=300)
+    return open(os.path.join(tmp, os.path.splitext(os.path.basename(src))[0] + '.' + ext), 'rb').read()
+
+
+def edit_package(data, edit):
+    """An OpenDocument package written again with `edit(parts)` applied: the same order, the
+    mimetype first and stored, every other part as it was stored."""
+    import zipfile
+    src = zipfile.ZipFile(io.BytesIO(data))
+    stored = {i.filename for i in src.infolist() if i.compress_type == zipfile.ZIP_STORED}
+    parts = {i.filename: src.read(i.filename) for i in src.infolist()}
+    edit(parts)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as z:
+        for name, body in parts.items():
+            info = zipfile.ZipInfo(name, date_time=(2026, 5, 2, 9, 10, 0))
+            info.compress_type = zipfile.ZIP_STORED if name in stored or name.endswith('/') else zipfile.ZIP_DEFLATED
+            z.writestr(info, body)
+    return buf.getvalue()
+
+
+def odf_signature(parts):
+    """A document signature as LibreOffice writes it (XAdES), with the signer's certificate."""
+    import base64
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'María López'), x509.NameAttribute(NameOID.ORGANIZATION_NAME, 'Fotos María SL'),
+                      x509.NameAttribute(NameOID.COUNTRY_NAME, 'ES')])
+    when = datetime.datetime(2026, 5, 2, 7, 10, tzinfo=datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(20260502)
+            .not_valid_before(when).not_valid_after(when + datetime.timedelta(days=730)).sign(key, hashes.SHA256()))
+    der = cert.public_bytes(serialization.Encoding.DER)
+    b64 = lambda b: base64.b64encode(b).decode()
+    refs = ''.join(f'<Reference URI="{n}"><Transforms><Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/></Transforms>'
+                   f'<DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>{b64(hashlib.sha256(parts[n]).digest())}</DigestValue></Reference>'
+                   for n in ('content.xml', 'styles.xml', 'meta.xml', 'settings.xml', 'manifest.rdf'))
+    return (XML + '<document-signatures xmlns="urn:oasis:names:tc:opendocument:xmlns:digitalsignature:1.0">'
+            '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#" Id="ID_0b5e2c3d4f">'
+            '<SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>'
+            f'<SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256"/>{refs}</SignedInfo>'
+            f'<SignatureValue>{b64(bytes(64))}</SignatureValue>'
+            '<KeyInfo><X509Data><X509IssuerSerial><X509IssuerName>C=ES,O=Fotos María SL,CN=María López</X509IssuerName>'
+            f'<X509SerialNumber>20260502</X509SerialNumber></X509IssuerSerial><X509Certificate>{b64(der)}</X509Certificate></X509Data></KeyInfo>'
+            '<Object><SignatureProperties><SignatureProperty Id="idSignTime" Target="#ID_0b5e2c3d4f">'
+            '<dc:date xmlns:dc="http://purl.org/dc/elements/1.1/">2026-05-02T09:10:00.000000000</dc:date>'
+            '</SignatureProperty></SignatureProperties></Object></Signature></document-signatures>').encode()
+
+
+def make_odf_documents():
+    """letter.docx, accounts.xlsx and slides.pptx opened and saved by LibreOffice as OpenDocument:
+    the properties, the comments, the tracked changes and the photo come along, as when people
+    save them in LibreOffice. The letter also gets a named printer, a signature and a photo that
+    no page shows; protected.odt is saved with a password."""
+    camera = open(os.path.join(OUT, 'camera.jpg'), 'rb').read()
+    with tempfile.TemporaryDirectory() as tmp:
+        letter = soffice_save_as(os.path.join(OTHER, 'letter.docx'), 'odt', tmp)
+        accounts = soffice_save_as(os.path.join(OTHER, 'accounts.xlsx'), 'ods', tmp)
+        slides = soffice_save_as(os.path.join(OTHER, 'slides.pptx'), 'odp', tmp)
+        # A spreadsheet with a chart: LibreOffice keeps the chart as a document of its own inside.
+        import openpyxl
+        from openpyxl.chart import BarChart, Reference
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = 'Ventas'
+        for row in [('Mes', 'Ventas'), ('Enero', 120), ('Febrero', 95), ('Marzo', 160)]:
+            ws.append(row)
+        bars = BarChart()
+        bars.title = 'Ventas del trimestre'
+        bars.add_data(Reference(ws, min_col=2, min_row=1, max_row=4), titles_from_data=True)
+        bars.set_categories(Reference(ws, min_col=1, min_row=2, max_row=4))
+        ws.add_chart(bars, 'D2')
+        wb.properties.creator = 'Mar\u00eda L\u00f3pez'
+        wb.save(os.path.join(tmp, 'chart.xlsx'))
+        chart = soffice_save_as(os.path.join(tmp, 'chart.xlsx'), 'ods', tmp)
+
+    printer = '\\\\MARIA-PC\\HP LaserJet Pro M404'
+    setup = (struct.pack('<HH', 0x019a, 0x534a) + printer.encode().ljust(64, b'\0') + b'HP Universal Printing PCL 6'.ljust(32, b'\0') +
+             b'\0' * 16 + b'COMPAT_DUPLEX_MODE=DuplexOff\0')
+
+    def letter_edits(parts):
+        import base64
+        settings = parts['settings.xml'].decode()
+        settings = settings.replace('config:name="PrinterName" config:type="string">Generic Printer<',
+                                    f'config:name="PrinterName" config:type="string">{printer}<')
+        assert printer in settings
+        item = f'<config:config-item config:name="PrinterSetup" config:type="base64Binary">{base64.b64encode(setup).decode()}</config:config-item>'
+        if 'config:name="PrinterSetup"' in settings:
+            settings = re.sub(r'<config:config-item config:name="PrinterSetup"[^>]*?(/>|>[^<]*</config:config-item>)', lambda _: item, settings)
+        else:
+            settings = settings.replace('<config:config-item config:name="PrinterName"', item + '<config:config-item config:name="PrinterName"', 1)
+        parts['settings.xml'] = settings.encode()
+        # A photo taken out of the text but left in the file, still listed in the manifest.
+        parts['Pictures/borrada.jpg'] = camera
+        manifest = parts['META-INF/manifest.xml'].decode()
+        parts['META-INF/manifest.xml'] = manifest.replace(' <manifest:file-entry manifest:full-path="Thumbnails/',
+                                                          ' <manifest:file-entry manifest:full-path="Pictures/borrada.jpg" manifest:media-type="image/jpeg"/>\n'
+                                                          ' <manifest:file-entry manifest:full-path="Thumbnails/', 1).encode()
+        assert b'borrada' in parts['META-INF/manifest.xml']
+        # The signature goes last, as LibreOffice adds it when signing.
+        parts['META-INF/documentsignatures.xml'] = odf_signature(parts)
+
+    write_other('letter.odt', edit_package(letter, letter_edits))
+    write_other('accounts.ods', accounts)
+    write_other('slides.odp', slides)
+    write_other('chart.ods', chart)
+    make_protected_odt()
+
+
+def make_protected_odt():
+    """report.docx saved by LibreOffice with a password (the parts are encrypted with AES)."""
+    script = r'''
+import os, subprocess, sys, tempfile, time
+import uno
+from com.sun.star.beans import PropertyValue
+
+def prop(name, value):
+    p = PropertyValue()
+    p.Name, p.Value = name, value
+    return p
+
+src, dst = sys.argv[1], sys.argv[2]
+with tempfile.TemporaryDirectory() as tmp:
+    pipe = 'lookr%d' % os.getpid()
+    office = subprocess.Popen(['soffice', '-env:UserInstallation=file://' + os.path.join(tmp, 'profile'), '--headless', '--invisible', '--norestore',
+                               '--accept=pipe,name=%s;urp;' % pipe], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        local = uno.getComponentContext()
+        resolver = local.ServiceManager.createInstanceWithContext('com.sun.star.bridge.UnoUrlResolver', local)
+        for _ in range(240):
+            try:
+                ctx = resolver.resolve('uno:pipe,name=%s;urp;StarOffice.ComponentContext' % pipe)
+                break
+            except Exception:
+                time.sleep(0.5)
+        desktop = ctx.ServiceManager.createInstanceWithContext('com.sun.star.frame.Desktop', ctx)
+        doc = desktop.loadComponentFromURL(uno.systemPathToFileUrl(src), '_blank', 0, (prop('Hidden', True),))
+        doc.storeToURL(uno.systemPathToFileUrl(dst), (prop('FilterName', 'writer8'), prop('Password', 'Fiesta2026')))
+        doc.close(True)
+        try:
+            desktop.terminate()
+        except Exception:
+            pass
+    finally:
+        try:
+            office.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            office.kill()
+'''
+    with tempfile.TemporaryDirectory() as tmp:
+        dst = os.path.join(tmp, 'protected.odt')
+        # The system Python, which has LibreOffice's `uno` module.
+        subprocess.run(['/usr/bin/python3', '-c', script, os.path.join(OTHER, 'report.docx'), dst], check=True, timeout=300)
+        data = open(dst, 'rb').read()
+    write_other('protected.odt', data)
+
+
 def make_other_files():
     write_other('document.pdf', make_pdf())
     # The app's PDF example: the same document without the script.
@@ -2021,6 +2466,7 @@ def make_other_files():
     make_docx()
     make_xlsm()
     make_office_documents()
+    make_odf_documents()
     make_odt()
     make_archive_zip()
     make_mp3()
@@ -2029,6 +2475,7 @@ def make_other_files():
     make_doc()
     make_text_files()
     make_tarballs()
+    make_pdfs()
 
 
 def main():
@@ -2059,4 +2506,13 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    import sys
+    # `make_fixtures.py pdf` makes only the PDF files (they use letter.docx and camera.jpg).
+    if sys.argv[1:] == ['pdf']:
+        make_pdfs()
+    # `make_fixtures.py odf` makes only the OpenDocument files (from letter.docx, accounts.xlsx,
+    # slides.pptx and report.docx).
+    elif sys.argv[1:] == ['odf']:
+        make_odf_documents()
+    else:
+        main()

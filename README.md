@@ -2,7 +2,7 @@
 
 **Mira qué revelan tus archivos antes de compartirlos.**
 
-Lookr es una página web que revisa y limpia los metadatos de tus fotos, vídeos, audios y documentos de Office (JPEG, PNG, WebP, GIF, SVG, HEIC, AVIF, MP4, MOV, MP3, M4A, FLAC, WAV, Word, Excel y PowerPoint). Te enseña lo que un archivo lleva escondido (dónde se hizo, con qué dispositivo, quién lo hizo y quién comentó, el prompt completo de una imagen de IA, el workflow de ComfyUI… e incluso claves de API) y lo quita **sin volver a comprimir la imagen ni el sonido, y sin tocar el contenido de los documentos**. De cualquier otro archivo (PDF, OpenDocument, ZIP…) te dice qué es de verdad y qué revela, y cómo limpiarlo.
+Lookr es una página web que revisa y limpia los metadatos de tus fotos, vídeos, audios, PDF y documentos (JPEG, PNG, WebP, GIF, SVG, HEIC, AVIF, MP4, MOV, MP3, M4A, FLAC, WAV, PDF, Word, Excel, PowerPoint y LibreOffice). Te enseña lo que un archivo lleva escondido (dónde se hizo, con qué dispositivo, quién lo hizo y quién comentó, el prompt completo de una imagen de IA, el workflow de ComfyUI… e incluso claves de API) y lo quita **sin volver a comprimir la imagen ni el sonido, y sin tocar el contenido de los documentos**. De cualquier otro archivo (ZIP, Office antiguo, TIFF…) te dice qué es de verdad y qué revela, y cómo limpiarlo.
 
 Todo ocurre en tu navegador: tus archivos no se suben a ningún sitio. Está en español y en inglés, con tema claro y oscuro.
 
@@ -24,9 +24,11 @@ Todo ocurre en tu navegador: tus archivos no se suben a ningún sitio. Está en 
 - **Limpia sin perder calidad**: los datos de la imagen y del sonido se copian byte a byte y solo se reescriben los bloques de metadatos. Las animaciones de GIF, PNG (APNG) y WebP se conservan. Los vídeos se leen por partes, así que no hace falta que quepan en memoria.
 - **Audio**: en MP3, M4A, FLAC y WAV quita las etiquetas (título, artista, álbum, comentarios, ubicación, programa de grabación, portada) en todos sus formatos (ID3v1 y v2, APE, Lyrics3, Vorbis, LIST INFO, bext, iXML, XMP…).
 - **Word, Excel y PowerPoint** (`.docx`, `.xlsx`, `.pptx`, también con macros y las plantillas): quita las propiedades del documento (autor, empresa, fechas, tiempo de edición, plantilla, propiedades personalizadas, etiquetas de confidencialidad), quién escribió cada comentario y cada cambio controlado y cuándo (los comentarios y los cambios se mantienen, firmados por «Author»), las cuentas de Microsoft, la carpeta donde se guardó una hoja de cálculo, las rutas de tu ordenador en plantillas y archivos enlazados, la miniatura, las partes que ya no se usan (por ejemplo, una foto borrada del texto que sigue dentro del archivo) y los metadatos de las fotos y documentos que lleva dentro. El texto, las celdas, las diapositivas y las macros no se tocan. Si en el propio contenido hay una clave o una ruta con tu nombre, te lo enseña aparte, porque limpiar los metadatos no lo quita.
+- **LibreOffice y OpenDocument** (`.odt`, `.ods`, `.odp` y sus plantillas): lo mismo que en Word, Excel y PowerPoint. Quita las propiedades (autor, quién lo guardó por última vez e imprimió, fechas, tiempo de edición, veces que se guardó, programa, plantilla, propiedades personalizadas), los autores y fechas de comentarios y cambios controlados (se mantienen, firmados por «Author»), el nombre de la impresora, la miniatura, las firmas digitales, las imágenes que ya no se usan y los metadatos de las fotos de dentro, también los de los gráficos y objetos incrustados.
+- **PDF**: quita las propiedades (autor, programa, fechas, título…) y el XMP del documento, de las páginas y de las imágenes; las versiones anteriores que quedan guardadas dentro del archivo cuando se edita y se guarda encima; las miniaturas de las páginas; los datos privados de los programas (PieceInfo); los objetos que ya no se usan; quién escribió cada comentario y cuándo (los comentarios se mantienen, firmados por «Author»); las fechas de los adjuntos y los metadatos de las fotos que lleva dentro, GPS incluido. Las páginas, el texto, los enlaces, los formularios, los marcadores y los adjuntos no cambian, y se comprueba. Los PDF cifrados o firmados solo se revisan: limpiarlos rompería la contraseña o la firma.
 - **Comprueba cada archivo limpio**: lo vuelve a analizar y verifica que la imagen, el sonido, el contenido y la orientación son idénticos a los del original.
 - **Archivos cortados**: si una foto llegó a medias, enseña lo que lleva (el GPS suele estar al principio) en lugar de darla por limpia.
-- **Revisa cualquier otro archivo**, solo para leer: su tipo real (aunque la extensión engañe, o sea un programa disfrazado), autor, empresa, programas, fechas y comentarios de PDF, OpenDocument y documentos de Office antiguos, macros y JavaScript de PDF, etiquetas y ubicación de otros audios y vídeos, el contenido de ZIP, TAR y GZIP (nombres, fechas, propietario, datos de macOS), y claves o rutas con tu nombre dentro del contenido (por ejemplo, en un `.env`). Explica cómo limpiarlo con el programa adecuado.
+- **Revisa cualquier otro archivo**, solo para leer: su tipo real (aunque la extensión engañe, o sea un programa disfrazado), autor, empresa, programas, fechas y comentarios de documentos de Office antiguos y de los PDF cifrados o firmados, macros, etiquetas y ubicación de otros audios y vídeos, el contenido de ZIP, TAR y GZIP (nombres, fechas, propietario, datos de macOS), y claves o rutas con tu nombre dentro del contenido (por ejemplo, en un `.env`). Explica cómo limpiarlo con el programa adecuado.
 - **Nombres neutros**: si lo eliges, las copias limpias se guardan como `foto-1.jpg`, `video-1.mp4`, `audio-1.mp3`, `documento-1.docx`… en lugar de `IMG_20260501_102030.jpg`, que revela cuándo se hizo.
 - **Compartir en el móvil**: el botón principal abre la hoja de compartir del sistema (Guardar imagen, WhatsApp, Telegram…) con la copia limpia. En el ordenador, la descarga.
 - **Varios archivos a la vez**: se comparten todos juntos o se descargan en un ZIP (sin comprimir otra vez y con la misma fecha, 1 de enero de 1980, en todos: no dice nada de ti). Vaciar la lista se puede deshacer durante unos segundos.
@@ -60,8 +62,13 @@ Las Content Credentials (C2PA) van firmadas, y cualquier cambio en el archivo in
 ## Limitaciones
 
 - **No quita marcas de agua invisibles** (Google SynthID, las de OpenAI, Adobe…): están en los propios píxeles, no son metadatos, y Lookr nunca modifica los píxeles. Por lo mismo, los datos que NovelAI esconde en los píxeles se detectan y se avisa de ellos, pero no se quitan.
-- Limpia JPEG, PNG, WebP, GIF, SVG, HEIC/HEIF, AVIF, MP4, MOV, MP3, M4A, FLAC, WAV y los documentos de Word, Excel y PowerPoint en formato moderno (`.docx`, `.xlsx`, `.pptx` y sus variantes con macros y plantillas). Los demás archivos (TIFF, RAW, PDF, OpenDocument, Office antiguo como `.doc` o `.xls`, `.xlsb`, OGG, MKV…) solo se revisan.
-- En los documentos **no cambia el contenido**: si un párrafo, una celda o una diapositiva lleva tu nombre, una ruta o una clave, sigue ahí (Lookr lo enseña para que lo borres tú). Las macros se mantienen, con un aviso. Las firmas digitales se quitan, porque cualquier cambio las rompería.
+- Limpia JPEG, PNG, WebP, GIF, SVG, HEIC/HEIF, AVIF, MP4, MOV, MP3, M4A, FLAC, WAV, PDF, los documentos de Word, Excel y PowerPoint en formato moderno (`.docx`, `.xlsx`, `.pptx` y sus variantes con macros y plantillas) y los de LibreOffice (`.odt`, `.ods`, `.odp` y sus plantillas). Los demás archivos solo se revisan:
+  - **Office antiguo** (`.doc`, `.xls`, `.ppt`) y `.xlsb`: el autor también está dentro del contenido binario, así que una limpieza a medias daría una falsa seguridad. Guárdalos como `.docx`, `.xlsx` o `.pptx`.
+  - **TIFF y RAW**: se comparten poco tal cual; expórtalos a JPEG.
+  - **OGG/Opus y MKV/WebM**: suelen llevar solo el programa y la fecha, y limpiarlos exige reescribir sus índices.
+  - **Dibujos de LibreOffice** (`.odg`), EPUB, ZIP y correos.
+  - **PDF cifrados o firmados**: limpiarlos rompería la contraseña o la firma.
+- En los documentos **no cambia el contenido**: si un párrafo, una celda o una diapositiva lleva tu nombre, una ruta o una clave, sigue ahí (Lookr lo enseña para que lo borres tú). Lo mismo en los PDF: el texto de las páginas y de los comentarios no cambia. Las macros se mantienen, con un aviso. Las firmas digitales de Word, Excel, PowerPoint y LibreOffice se quitan, porque cualquier cambio las rompería.
 - Una foto cortada antes de llegar a la imagen solo se revisa.
 - Lee las Content Credentials pero **no comprueba su firma**.
 - La detección de claves se basa en patrones: puede no encontrar alguna o marcar algo que no lo es.
@@ -74,7 +81,7 @@ En varios lugares (por ejemplo, la Unión Europea, China o algunos estados de EE
 
 ## Desarrollo
 
-Necesitas Node.js 22 o superior. Las pruebas que comparan los resultados con herramientas independientes usan Python 3 con Pillow, python-docx, openpyxl y python-pptx (`pip install -r scripts/requirements.txt`), ImageMagick, ffmpeg y, para comparar cómo se ven los documentos, LibreOffice y pdftoppm (poppler); si no están instalados, esas pruebas se saltan.
+Necesitas Node.js 22 o superior. Las pruebas que comparan los resultados con herramientas independientes usan Python 3 con Pillow, python-docx, openpyxl, python-pptx, pypdf y pdfminer.six (`pip install -r scripts/requirements.txt`), ImageMagick, ffmpeg, poppler (pdftoppm, pdftotext, pdfimages…) y, para comparar cómo se ven los documentos, LibreOffice; si no están instalados, esas pruebas se saltan.
 
 ```bash
 npm install
@@ -108,15 +115,15 @@ npx playwright install chromium
 npm run e2e
 ```
 
-Los archivos de prueba de `tests/fixtures/generated/` y los ejemplos de la portada (`src/examples/`) se regeneran con `npm run fixtures`, que necesita `pip install -r scripts/requirements.txt` y ffmpeg. Son archivos sintéticos con datos inventados (la foto de ejemplo es un dibujo hecho por el propio script): ninguna clave es real.
+Los archivos de prueba de `tests/fixtures/generated/` y los ejemplos de la portada (`src/examples/`) se regeneran con `npm run fixtures`, que necesita `pip install -r scripts/requirements.txt`, ffmpeg y LibreOffice (`npm run fixtures -- pdf` o `npm run fixtures -- odf` regeneran solo los PDF o los documentos de LibreOffice). Son archivos sintéticos con datos inventados (la foto de ejemplo es un dibujo hecho por el propio script): ninguna clave es real.
 
 ### Cómo está organizado
 
-- `src/core/`: la librería que lee y reescribe los formatos (JPEG, PNG, WebP, GIF, SVG, HEIF/AVIF, MP4/MOV/M4A, MP3, FLAC, WAV, Word, Excel y PowerPoint, EXIF, XMP, IPTC/Photoshop, C2PA/JUMBF/CBOR), revisa los demás archivos (PDF, OpenDocument, Office antiguo, otros audios, Matroska, ZIP, TAR, GZIP, correo…) y detecta claves. TypeScript sin acceso al DOM; su única dependencia es fflate, para comprimir y descomprimir.
+- `src/core/`: la librería que lee y reescribe los formatos (JPEG, PNG, WebP, GIF, SVG, HEIF/AVIF, MP4/MOV/M4A, MP3, FLAC, WAV, PDF, Word, Excel, PowerPoint y OpenDocument, EXIF, XMP, IPTC/Photoshop, C2PA/JUMBF/CBOR), revisa los demás archivos (Office antiguo, otros audios, Matroska, ZIP, TAR, GZIP, correo…) y detecta claves. TypeScript sin acceso al DOM; su única dependencia es fflate, para comprimir y descomprimir.
 - `src/app/`: la interfaz, hecha con Preact.
 - `src/i18n/`: los textos de la interfaz, en español (`es.ts`) e inglés (`en.ts`). Para añadir un idioma, copia uno, traduce los valores y añádelo en `index.ts`.
 - `src/sw.js`: el service worker; al compilar se completa con la lista de archivos de la web.
-- `tests/`: pruebas por cada archivo de ejemplo; propiedades que deben cumplirse en todos los modos (imagen idéntica, no queda nada que el modo debía quitar, limpiar dos veces da lo mismo); archivos truncados o dañados; y comparación de los resultados con Pillow, ImageMagick, ffmpeg (el sonido decodificado), python-docx, openpyxl, python-pptx y LibreOffice (las páginas dibujadas), para no depender solo del propio código.
+- `tests/`: pruebas por cada archivo de ejemplo; propiedades que deben cumplirse en todos los modos (imagen idéntica, no queda nada que el modo debía quitar, limpiar dos veces da lo mismo); archivos truncados o dañados; y comparación de los resultados con Pillow, ImageMagick, ffmpeg (el sonido decodificado), python-docx, openpyxl, python-pptx, LibreOffice (las páginas dibujadas), poppler, pypdf y pdfminer (las páginas, el texto, las imágenes y los adjuntos de los PDF), para no depender solo del propio código.
 - `e2e/`: las pruebas en el navegador.
 - `scripts/`: el generador de los archivos de prueba y los comprobadores con Pillow y ffmpeg.
 
@@ -136,12 +143,14 @@ El flujo `ci.yml` ejecuta también las pruebas en cada pull request, incluidas l
 
 ## English summary
 
-**Lookr** shows what your files reveal before you share them, and removes it from photos, videos, audio and Office documents without re-encoding. Everything runs in your browser: it is a static site whose Content Security Policy (`connect-src 'none'`) stops the page from connecting anywhere, and it works offline. The interface is in Spanish and English, with light and dark themes.
+**Lookr** shows what your files reveal before you share them, and removes it from photos, videos, audio, PDFs and Office and LibreOffice documents without re-encoding. Everything runs in your browser: it is a static site whose Content Security Policy (`connect-src 'none'`) stops the page from connecting anywhere, and it works offline. The interface is in Spanish and English, with light and dark themes.
 
 - Cleans JPEG, PNG, WebP, GIF, SVG, HEIC/HEIF, AVIF, MP4 and MOV: EXIF (GPS, serial numbers, MakerNote, thumbnails), XMP, IPTC/Photoshop, PNG text chunks, QuickTime/MP4 metadata, data after the end of the image (motion photos) and C2PA Content Credentials.
 - Cleans MP3, M4A, FLAC and WAV tags (ID3v1/v2, APE, Lyrics3, Vorbis comments, LIST INFO, bext, iXML, XMP, cover art) with the sound left byte for byte the same.
 - Cleans Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx`, macro-enabled files and templates): document properties, comment and tracked-change authors and dates (kept as "Author"), Microsoft accounts, the folder a workbook was saved in, local paths in templates and links, thumbnails, sensitivity labels, parts no longer used and the metadata of the pictures inside. Text, cells, slides and macros are not touched; secrets written in the content itself are shown separately, because cleaning does not remove them.
-- Inspects any other file, read only: its real type (even with a misleading extension), document metadata (PDF, OpenDocument, legacy Office), macros, other audio and video tags, archive contents and secrets inside the content, with advice on how to clean it. A photo cut short is inspected instead of being called clean.
+- Cleans LibreOffice/OpenDocument files (`.odt`, `.ods`, `.odp` and templates) the same way: properties, comment and tracked-change authors and dates, the printer name, thumbnails, signatures, unused pictures and the metadata of the pictures, charts and objects inside.
+- Cleans PDFs: document, page and image metadata (Info and XMP), earlier versions kept inside after incremental saves, page thumbnails, private application data (PieceInfo), unused objects, comment authors and dates (kept as "Author"), attachment dates and the metadata of the photos inside, GPS included. Pages, text, links, forms, bookmarks and attachments stay the same, and that is checked. Encrypted or signed PDFs are only inspected.
+- Inspects any other file, read only: its real type (even with a misleading extension), document metadata (legacy Office, encrypted or signed PDFs), macros, other audio and video tags, archive contents and secrets inside the content, with advice on how to clean it. A photo cut short is inspected instead of being called clean.
 - Recognises AI metadata from Stable Diffusion WebUI, ComfyUI, InvokeAI, Fooocus, SwarmUI, Draw Things, NovelAI and Midjourney, the IPTC Digital Source Type label and C2PA manifests.
 - Finds secrets that leaked into metadata: Google, OpenAI and Anthropic API keys, Hugging Face tokens, Discord webhooks, file paths that contain your user name, and more.
 - Lossless cleaning: image and sound data are copied byte for byte, animations are kept, and every output is re-analysed and checked against the original.

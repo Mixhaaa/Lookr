@@ -129,6 +129,8 @@ const WARNING_TONE: Record<WarningCode | 'stealth-pixels' | InspectWarning, Tone
   'extension-mismatch': 'warn',
   runnable: 'warn',
   macros: 'warn',
+  javascript: 'warn',
+  attachments: 'info',
   'pdf-javascript': 'warn',
   'mac-metadata': 'warn',
   encrypted: 'info',
@@ -448,9 +450,10 @@ function InspectCard({ item, onRemove }: { item: FileItem; onRemove: (id: string
   const [open, setOpen] = useState(false);
   const i = item.inspection!;
   const personal = i.fields.filter((f) => f.kind !== 'technical');
-  const warnings = i.warnings.filter((w) => !(w === 'runnable' && i.warnings.includes('disguised-program')));
+  // The note at the top already says when the whole file is encrypted.
+  const warnings = i.warnings.filter((w) => !(w === 'runnable' && i.warnings.includes('disguised-program')) && !(w === 'encrypted' && item.inspectReason === 'encrypted'));
   const found = personal.length > 0 || i.content.length > 0 || warnings.some((w) => WARNING_TONE[w] === 'danger' || WARNING_TONE[w] === 'warn');
-  const note = item.inspectReason ? { damaged: t.inspect.damaged, incomplete: t.inspect.incomplete, 'too-big': t.inspect.tooBig }[item.inspectReason] : t.inspect.readOnly;
+  const note = item.inspectReason ? { damaged: t.inspect.damaged, incomplete: t.inspect.incomplete, 'too-big': t.inspect.tooBig, encrypted: t.inspect.encrypted, signed: t.inspect.signed }[item.inspectReason] : t.inspect.readOnly;
   return (
     <li class="card inspect">
       <div class="card-head">
@@ -472,8 +475,9 @@ function InspectCard({ item, onRemove }: { item: FileItem; onRemove: (id: string
       <p class="status-note">{note}</p>
       <SecretsList fields={i.fields} content={i.content} />
       <Warnings codes={warnings} />
-      {!found && !hasSerious(i.fields, i.content) && <p class="empty">{t.inspect.nothing}</p>}
-      {found && (
+      {/* An encrypted file was not read whole: "nothing found" would not be true. */}
+      {!found && !hasSerious(i.fields, i.content) && item.inspectReason !== 'encrypted' && <p class="empty">{t.inspect.nothing}</p>}
+      {(found || item.inspectReason) && (
         <p class="tip">
           <strong>{t.inspect.howTo}:</strong> {tipFor(i)}
         </p>

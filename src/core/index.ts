@@ -10,6 +10,8 @@ import { isHeifStill, parseHeif } from './heif';
 import { parseJpeg } from './jpeg';
 import { loadBmff } from './mp4';
 import { loadOffice } from './office';
+import { loadOdf } from './odf';
+import { parsePdfDocument } from './pdfclean';
 import { parsePng } from './png';
 import { materialize, type OutputPart, type Source } from './source';
 import { looksLikeSvg, parseSvg } from './svg';
@@ -105,7 +107,7 @@ function isAudio(f: DetectedFormat): f is 'mp3' | 'flac' | 'wav' {
 
 const MEDIA: Record<Format, Media> = {
   jpeg: 'image', png: 'image', webp: 'image', gif: 'image', svg: 'image', heic: 'image', avif: 'image',
-  mp4: 'video', mov: 'video', mp3: 'audio', flac: 'audio', wav: 'audio', docx: 'document', xlsx: 'document', pptx: 'document',
+  mp4: 'video', mov: 'video', mp3: 'audio', flac: 'audio', wav: 'audio', docx: 'document', xlsx: 'document', pptx: 'document', pdf: 'document', odt: 'document', ods: 'document', odp: 'document',
 };
 
 /** Photos embedded in an SVG are parsed with the same code (raster formats only). */
@@ -141,6 +143,8 @@ function parse(b: Uint8Array): ParsedFile {
     case 'flac':
     case 'wav':
       throw new StreamedFormatError(f);
+    case 'pdf':
+      return parsePdfDocument(b, parseEmbedded);
     default:
       throw new UnsupportedFormatError(f);
   }
@@ -186,8 +190,8 @@ async function analyzeWhole(src: Source, options: AnalyzeOptions): Promise<Analy
   const head = await src.read(0, Math.min(src.size, HEAD));
   let f = detectFormat(head);
   if (f === 'zip') {
-    // Word, Excel and PowerPoint files are ZIP archives: only their parts with metadata are read.
-    const office = await loadOffice(src, parseEmbedded, MAX_IMAGE_SIZE);
+    // Word, Excel, PowerPoint and OpenDocument files are ZIP archives: only their parts with metadata are read.
+    const office = (await loadOffice(src, parseEmbedded, MAX_IMAGE_SIZE)) ?? (await loadOdf(src, parseEmbedded, MAX_IMAGE_SIZE));
     if (!office) throw new UnsupportedFormatError(f);
     const keep = (options.keepBytes ?? true) && src.size <= MAX_IMAGE_SIZE;
     return summarize(office, keep ? await src.read(0, src.size) : new Uint8Array(0), src.size);

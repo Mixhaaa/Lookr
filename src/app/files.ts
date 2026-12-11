@@ -6,6 +6,7 @@ import {
   blobSource,
   clean,
   IncompleteFileError,
+  ProtectedFileError,
   inspectFile,
   MAX_IMAGE_SIZE,
   outputBlob,
@@ -46,7 +47,7 @@ export interface FileItem {
   /** Any other file, inspected read only. */
   inspection?: Inspection;
   /** Why a file of a type Lookr cleans could only be inspected. */
-  inspectReason?: 'damaged' | 'incomplete' | 'too-big';
+  inspectReason?: 'damaged' | 'incomplete' | 'too-big' | 'encrypted' | 'signed';
   /** Picture for the card: the file itself, or an image found inside it (a cover, a thumbnail). */
   previewUrl?: string;
   previewKind?: 'image' | 'video';
@@ -95,7 +96,8 @@ export async function loadFile(item: FileItem): Promise<FileItem> {
   } catch (e) {
     if (!(e instanceof UnsupportedFormatError)) {
       if (item.size <= MAX_IMAGE_SIZE) console.warn(e);
-      reason = item.size > MAX_IMAGE_SIZE ? 'too-big' : e instanceof IncompleteFileError ? 'incomplete' : 'damaged';
+      reason =
+        item.size > MAX_IMAGE_SIZE ? 'too-big' : e instanceof ProtectedFileError ? e.reason : e instanceof IncompleteFileError ? 'incomplete' : 'damaged';
     }
   }
   // Any other file, or one that cannot be cleaned: what it is and what it reveals, read only.

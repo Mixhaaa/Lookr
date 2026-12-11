@@ -7,3 +7,8 @@ cryptography>=45
 python-docx>=1.2
 openpyxl>=3.1
 python-pptx>=1.0
+# pypdf and pdfminer.six read the cleaned PDFs in tests/pdf.test.ts (with poppler's pdftoppm,
+# pdftotext, pdfimages, pdfdetach and pdfinfo); reportlab makes the PDF fixtures.
+pypdf>=6
+pdfminer.six>=20250506
+reportlab>=4
