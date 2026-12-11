@@ -1,7 +1,7 @@
 {
   "name": "lookr",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Mira qué revelan tus archivos antes de compartirlos y limpia los metadatos de tus fotos y vídeos sin perder calidad. Todo ocurre en tu navegador.",
   "type": "module",
   "license": "MIT",

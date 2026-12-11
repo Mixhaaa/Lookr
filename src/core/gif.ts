@@ -52,6 +52,16 @@ function subBlocks(b: Uint8Array, o: number): { end: number; parts: Uint8Array[]
   return undefined;
 }
 
+/** The sub-blocks of a block the file ends inside: as many as there are. */
+function partialSubBlocks(b: Uint8Array, o: number): { end: number; parts: Uint8Array[] } {
+  const parts: Uint8Array[] = [];
+  while (o < b.length && b[o] !== 0) {
+    parts.push(b.subarray(o + 1, Math.min(b.length, o + 1 + b[o])));
+    o += 1 + b[o];
+  }
+  return { end: b.length, parts };
+}
+
 /** Splits data into sub-blocks of up to 255 bytes, with the terminator. */
 function toSubBlocks(data: Uint8Array): Uint8Array {
   const out = new ByteWriter();
@@ -89,7 +99,8 @@ export function parseGif(b: Uint8Array): ParsedFile {
   const height = u16le(b, 8);
   const packed = b[10];
   let o = 13 + (packed & 0x80 ? 3 * 2 ** ((packed & 7) + 1) : 0);
-  if (o > b.length) throw new CorruptFileError('GIF without its color table');
+  // A file that ends inside its color table has no picture: it is incomplete (see below).
+  if (o > b.length) o = b.length;
   const screenEnd = o;
 
   const fields: Field[] = [];
@@ -97,6 +108,9 @@ export function parseGif(b: Uint8Array): ParsedFile {
   const blocks: Block[] = [];
   let frames = 0;
   let damaged = false;
+  /** The file ends inside a frame, or inside the extension block with this label. */
+  let frameCut = false;
+  let cutLabel: number | undefined;
   let trailerEnd = -1;
   let n = 0;
 
@@ -112,14 +126,14 @@ export function parseGif(b: Uint8Array): ParsedFile {
     if (intro === 0x2c) {
       // Image descriptor, local color table, LZW code size and data.
       if (o + 10 > b.length) {
-        damaged = true;
+        frameCut = true;
         break;
       }
       const ip = b[o + 9];
       let p = o + 10 + (ip & 0x80 ? 3 * 2 ** ((ip & 7) + 1) : 0) + 1;
       const data = p <= b.length ? subBlocks(b, p) : undefined;
       if (!data) {
-        damaged = true;
+        frameCut = true;
         break;
       }
       p = data.end;
@@ -133,11 +147,10 @@ export function parseGif(b: Uint8Array): ParsedFile {
       break;
     }
     const label = b[o + 1];
-    const data = subBlocks(b, o + 2);
-    if (!data) {
-      damaged = true;
-      break;
-    }
+    // When the file ends inside the block, what is left of it is still read (and shown).
+    const whole = subBlocks(b, o + 2);
+    const data = whole ?? partialSubBlocks(b, o + 2);
+    if (!whole) cutLabel = label;
     const end = data.end;
     const id = `block${n++}`;
     if (label === 0xf9 || label === 0x01) {
@@ -162,7 +175,8 @@ export function parseGif(b: Uint8Array): ParsedFile {
         blocks.push({ start, end, role: { r: 'essence' }, frame: false });
       } else if (app === XMP_APP) {
         // Raw packet + magic trailer; some writers use ordinary sub-blocks instead.
-        const raw = endsWithTrailer(b, end) ? b.subarray(start + 14, end - XMP_TRAILER.length) : payload;
+        // A cut packet is read as raw bytes too, as far as it goes.
+        const raw = endsWithTrailer(b, end) ? b.subarray(start + 14, end - XMP_TRAILER.length) : cutLabel !== undefined ? b.subarray(start + 14, end) : payload;
         const doc = parseXmp(raw, `xmp${n}`);
         if (doc.rdf) {
           fields.push(...xmpFields(doc, 'XMP', 'GIF'));
@@ -195,6 +209,7 @@ export function parseGif(b: Uint8Array): ParsedFile {
       blocks.push({ start, end, role: { r: 'field', id }, frame: false });
     }
     o = end;
+    if (cutLabel !== undefined) break;
   }
 
   if (frames > 1) fields.push({ id: 'frames', kind: 'technical', group: 'GIF', key: 'Frames', where: 'GIF', value: String(frames), secrets: [] });
@@ -206,7 +221,12 @@ export function parseGif(b: Uint8Array): ParsedFile {
     fields.push({ id: 'trailer', kind: 'hidden', group: 'GIF', key: 'TrailingData', where: 'Trailer', value: zip ? 'zip' : 'data', size: tail.length, secrets: findSecrets(decodeText(tail.subarray(0, 65536))) });
     warnings.push('hidden-data');
   }
-  if (damaged || trailerEnd < 0) warnings.push('damaged-metadata');
+  // Without a frame there is no picture at all; a cut metadata block cannot be cleaned either.
+  const cut = frameCut || cutLabel !== undefined || (trailerEnd < 0 && !damaged);
+  const metadataCut = cutLabel !== undefined && cutLabel !== 0xf9 && cutLabel !== 0x01;
+  const incomplete = (frames === 0 && !frameCut) || metadataCut;
+  if (cut && !incomplete) warnings.push('truncated');
+  if (damaged) warnings.push('damaged-metadata');
 
   const hasXmp = blocks.some((x) => x.role.r === 'xmp');
 
@@ -271,5 +291,6 @@ export function parseGif(b: Uint8Array): ParsedFile {
     orientation: 1,
     write,
     essence,
+    incomplete,
   };
 }

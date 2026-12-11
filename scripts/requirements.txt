@@ -1,4 +1,9 @@
 # Only for development: tests/independent.test.ts uses Pillow to check cleaned files,
 # and scripts/make_fixtures.py also needs cryptography to sign the test C2PA manifests.
+# python-docx, openpyxl and python-pptx make the Office fixtures and read the cleaned
+# documents in tests/office.test.ts (which also renders them with LibreOffice when it is there).
 pillow>=11
 cryptography>=45
+python-docx>=1.2
+openpyxl>=3.1
+python-pptx>=1.0

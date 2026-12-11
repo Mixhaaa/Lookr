@@ -2,7 +2,7 @@
 
 **Mira qué revelan tus archivos antes de compartirlos.**
 
-Lookr es una página web que revisa y limpia los metadatos de tus fotos y vídeos (JPEG, PNG, WebP, GIF, SVG, HEIC, AVIF, MP4 y MOV). Te enseña lo que una foto o una imagen generada con IA lleva escondido (dónde se hizo, con qué dispositivo, quién la hizo, el prompt completo, el workflow de ComfyUI… e incluso claves de API) y lo quita **sin volver a comprimir la imagen ni el sonido**. De cualquier otro archivo (PDF, Word, Excel, audio, ZIP…) te dice qué es de verdad y qué revela, y cómo limpiarlo.
+Lookr es una página web que revisa y limpia los metadatos de tus fotos, vídeos, audios y documentos de Office (JPEG, PNG, WebP, GIF, SVG, HEIC, AVIF, MP4, MOV, MP3, M4A, FLAC, WAV, Word, Excel y PowerPoint). Te enseña lo que un archivo lleva escondido (dónde se hizo, con qué dispositivo, quién lo hizo y quién comentó, el prompt completo de una imagen de IA, el workflow de ComfyUI… e incluso claves de API) y lo quita **sin volver a comprimir la imagen ni el sonido, y sin tocar el contenido de los documentos**. De cualquier otro archivo (PDF, OpenDocument, ZIP…) te dice qué es de verdad y qué revela, y cómo limpiarlo.
 
 Todo ocurre en tu navegador: tus archivos no se suben a ningún sitio. Está en español y en inglés, con tema claro y oscuro.
 
@@ -21,12 +21,15 @@ Todo ocurre en tu navegador: tus archivos no se suben a ningún sitio. Está en 
 - **Inspecciona** cada archivo y agrupa lo que encuentra: ubicación GPS (con enlace al mapa), dispositivo y números de serie, autor y contacto, fechas, programas e historial de edición, títulos y descripciones, ajustes de cámara, miniaturas incrustadas (que pueden mostrar la imagen antes de recortarla) y datos escondidos (por ejemplo, el vídeo de una «foto en movimiento»). Avisa también si el nombre del archivo revela la fecha.
 - **Reconoce los datos de IA**: parámetros de Stable Diffusion WebUI (A1111, Forge), prompts y workflows de ComfyUI, metadatos de InvokeAI, Fooocus, SwarmUI, Draw Things, NovelAI y Midjourney, la etiqueta estándar IPTC *Digital Source Type* y las **Content Credentials (C2PA)**: quién las firmó, con qué programa, qué acciones se hicieron y de qué archivos se partió.
 - **Encuentra claves y datos sensibles** dentro de los metadatos: claves de API de Google (Gemini), OpenAI, Anthropic, AWS; tokens de Hugging Face, Replicate, GitHub, Slack y Telegram; webhooks de Discord, JWT, claves privadas, contraseñas en workflows, enlaces privados de Drive o Dropbox, rutas con tu nombre de usuario, IPs de tu red y correos. En pantalla se muestran ocultas en parte.
-- **Limpia sin perder calidad**: los datos de la imagen (y del sonido, en los vídeos) se copian byte a byte y solo se reescriben los bloques de metadatos. Las animaciones de GIF, PNG (APNG) y WebP se conservan. Los vídeos se leen por partes, así que no hace falta que quepan en memoria.
-- **Comprueba cada archivo limpio**: lo vuelve a analizar y verifica que la imagen, el sonido y la orientación son idénticos a los del original.
-- **Revisa cualquier otro archivo**, solo para leer: su tipo real (aunque la extensión engañe, o sea un programa disfrazado), autor, empresa, programas, fechas y comentarios de documentos PDF, Office y OpenDocument, macros y JavaScript de PDF, etiquetas y ubicación de audio y vídeo, el contenido de ZIP, TAR y GZIP (nombres, fechas, propietario, datos de macOS), y claves o rutas con tu nombre dentro del contenido (por ejemplo, en un `.env`). Explica cómo limpiarlo con el programa adecuado.
-- **Nombres neutros**: si lo eliges, las copias limpias se guardan como `foto-1.jpg`, `video-1.mp4`… en lugar de `IMG_20260501_102030.jpg`, que revela cuándo se hizo.
+- **Limpia sin perder calidad**: los datos de la imagen y del sonido se copian byte a byte y solo se reescriben los bloques de metadatos. Las animaciones de GIF, PNG (APNG) y WebP se conservan. Los vídeos se leen por partes, así que no hace falta que quepan en memoria.
+- **Audio**: en MP3, M4A, FLAC y WAV quita las etiquetas (título, artista, álbum, comentarios, ubicación, programa de grabación, portada) en todos sus formatos (ID3v1 y v2, APE, Lyrics3, Vorbis, LIST INFO, bext, iXML, XMP…).
+- **Word, Excel y PowerPoint** (`.docx`, `.xlsx`, `.pptx`, también con macros y las plantillas): quita las propiedades del documento (autor, empresa, fechas, tiempo de edición, plantilla, propiedades personalizadas, etiquetas de confidencialidad), quién escribió cada comentario y cada cambio controlado y cuándo (los comentarios y los cambios se mantienen, firmados por «Author»), las cuentas de Microsoft, la carpeta donde se guardó una hoja de cálculo, las rutas de tu ordenador en plantillas y archivos enlazados, la miniatura, las partes que ya no se usan (por ejemplo, una foto borrada del texto que sigue dentro del archivo) y los metadatos de las fotos y documentos que lleva dentro. El texto, las celdas, las diapositivas y las macros no se tocan. Si en el propio contenido hay una clave o una ruta con tu nombre, te lo enseña aparte, porque limpiar los metadatos no lo quita.
+- **Comprueba cada archivo limpio**: lo vuelve a analizar y verifica que la imagen, el sonido, el contenido y la orientación son idénticos a los del original.
+- **Archivos cortados**: si una foto llegó a medias, enseña lo que lleva (el GPS suele estar al principio) en lugar de darla por limpia.
+- **Revisa cualquier otro archivo**, solo para leer: su tipo real (aunque la extensión engañe, o sea un programa disfrazado), autor, empresa, programas, fechas y comentarios de PDF, OpenDocument y documentos de Office antiguos, macros y JavaScript de PDF, etiquetas y ubicación de otros audios y vídeos, el contenido de ZIP, TAR y GZIP (nombres, fechas, propietario, datos de macOS), y claves o rutas con tu nombre dentro del contenido (por ejemplo, en un `.env`). Explica cómo limpiarlo con el programa adecuado.
+- **Nombres neutros**: si lo eliges, las copias limpias se guardan como `foto-1.jpg`, `video-1.mp4`, `audio-1.mp3`, `documento-1.docx`… en lugar de `IMG_20260501_102030.jpg`, que revela cuándo se hizo.
 - **Compartir en el móvil**: el botón principal abre la hoja de compartir del sistema (Guardar imagen, WhatsApp, Telegram…) con la copia limpia. En el ordenador, la descarga.
-- **Varios archivos a la vez**: se comparten todos juntos o se descargan en un ZIP (sin comprimir otra vez y con la misma fecha, 1 de enero de 1980, en todos: no dice nada de ti).
+- **Varios archivos a la vez**: se comparten todos juntos o se descargan en un ZIP (sin comprimir otra vez y con la misma fecha, 1 de enero de 1980, en todos: no dice nada de ti). Vaciar la lista se puede deshacer durante unos segundos.
 - **Funciona sin conexión** y se puede instalar como app (PWA). En Android, una vez instalada, aparece en el menú «Compartir» de las demás apps.
 
 ## Modos
@@ -36,7 +39,7 @@ Todo ocurre en tu navegador: tus archivos no se suben a ningún sitio. Está en 
 | **Privacidad** (recomendado) | Ubicación, dispositivo, autor, fechas, programas, descripciones, miniaturas y datos ocultos | La etiqueta de IA y las Content Credentials que no contienen datos personales |
 | **Solo ubicación** | La ubicación (GPS, ciudad, país) | La cámara, los ajustes, las fechas y el autor (útil para fotógrafos) |
 | **Proteger mi prompt** | Prompt, parámetros y workflow de generación | Todo lo demás, incluida la etiqueta de IA |
-| **Quitar todo** | Todo lo que no hace falta para ver la imagen, también la etiqueta de IA y las Content Credentials | Perfil de color y orientación |
+| **Quitar todo** | Todo lo que no hace falta para ver, oír o abrir el archivo igual, también la etiqueta de IA y las Content Credentials | Lo técnico: perfil de color, orientación, formato del sonido, idioma del documento… |
 | **Personalizado** | Los tipos de datos que elijas | El resto |
 
 Además, cualquier dato que contenga una clave, un token o una ruta con tu nombre de usuario se quita aunque el modo lo mantuviera (en «Personalizado» se puede desactivar).
@@ -57,7 +60,9 @@ Las Content Credentials (C2PA) van firmadas, y cualquier cambio en el archivo in
 ## Limitaciones
 
 - **No quita marcas de agua invisibles** (Google SynthID, las de OpenAI, Adobe…): están en los propios píxeles, no son metadatos, y Lookr nunca modifica los píxeles. Por lo mismo, los datos que NovelAI esconde en los píxeles se detectan y se avisa de ellos, pero no se quitan.
-- Limpia JPEG, PNG, WebP, GIF, SVG, HEIC/HEIF, AVIF, MP4 y MOV. Los demás archivos (TIFF, RAW, PDF, Office, audio, MKV…) solo se revisan.
+- Limpia JPEG, PNG, WebP, GIF, SVG, HEIC/HEIF, AVIF, MP4, MOV, MP3, M4A, FLAC, WAV y los documentos de Word, Excel y PowerPoint en formato moderno (`.docx`, `.xlsx`, `.pptx` y sus variantes con macros y plantillas). Los demás archivos (TIFF, RAW, PDF, OpenDocument, Office antiguo como `.doc` o `.xls`, `.xlsb`, OGG, MKV…) solo se revisan.
+- En los documentos **no cambia el contenido**: si un párrafo, una celda o una diapositiva lleva tu nombre, una ruta o una clave, sigue ahí (Lookr lo enseña para que lo borres tú). Las macros se mantienen, con un aviso. Las firmas digitales se quitan, porque cualquier cambio las rompería.
+- Una foto cortada antes de llegar a la imagen solo se revisa.
 - Lee las Content Credentials pero **no comprueba su firma**.
 - La detección de claves se basa en patrones: puede no encontrar alguna o marcar algo que no lo es.
 - Las imágenes de más de 200 MB solo se revisan; los vídeos se limpian tengan el tamaño que tengan.
@@ -69,7 +74,7 @@ En varios lugares (por ejemplo, la Unión Europea, China o algunos estados de EE
 
 ## Desarrollo
 
-Necesitas Node.js 22 o superior. Las pruebas que comparan los resultados con herramientas independientes usan Python 3 con Pillow, ImageMagick y ffmpeg; si no están instalados, esas pruebas se saltan.
+Necesitas Node.js 22 o superior. Las pruebas que comparan los resultados con herramientas independientes usan Python 3 con Pillow, python-docx, openpyxl y python-pptx (`pip install -r scripts/requirements.txt`), ImageMagick, ffmpeg y, para comparar cómo se ven los documentos, LibreOffice y pdftoppm (poppler); si no están instalados, esas pruebas se saltan.
 
 ```bash
 npm install
@@ -107,11 +112,11 @@ Los archivos de prueba de `tests/fixtures/generated/` y los ejemplos de la porta
 
 ### Cómo está organizado
 
-- `src/core/`: la librería que lee y reescribe los formatos (JPEG, PNG, WebP, GIF, SVG, HEIF/AVIF, MP4/MOV, EXIF, XMP, IPTC/Photoshop, C2PA/JUMBF/CBOR), revisa los demás archivos (PDF, Office, OpenDocument, audio, Matroska, ZIP, TAR, GZIP, correo…) y detecta claves. TypeScript sin acceso al DOM; su única dependencia es fflate, para descomprimir.
+- `src/core/`: la librería que lee y reescribe los formatos (JPEG, PNG, WebP, GIF, SVG, HEIF/AVIF, MP4/MOV/M4A, MP3, FLAC, WAV, Word, Excel y PowerPoint, EXIF, XMP, IPTC/Photoshop, C2PA/JUMBF/CBOR), revisa los demás archivos (PDF, OpenDocument, Office antiguo, otros audios, Matroska, ZIP, TAR, GZIP, correo…) y detecta claves. TypeScript sin acceso al DOM; su única dependencia es fflate, para comprimir y descomprimir.
 - `src/app/`: la interfaz, hecha con Preact.
 - `src/i18n/`: los textos de la interfaz, en español (`es.ts`) e inglés (`en.ts`). Para añadir un idioma, copia uno, traduce los valores y añádelo en `index.ts`.
 - `src/sw.js`: el service worker; al compilar se completa con la lista de archivos de la web.
-- `tests/`: pruebas por cada archivo de ejemplo; propiedades que deben cumplirse en todos los modos (imagen idéntica, no queda nada que el modo debía quitar, limpiar dos veces da lo mismo); archivos truncados o dañados; y comparación de los resultados con Pillow, ImageMagick y ffmpeg, para no depender solo del propio código.
+- `tests/`: pruebas por cada archivo de ejemplo; propiedades que deben cumplirse en todos los modos (imagen idéntica, no queda nada que el modo debía quitar, limpiar dos veces da lo mismo); archivos truncados o dañados; y comparación de los resultados con Pillow, ImageMagick, ffmpeg (el sonido decodificado), python-docx, openpyxl, python-pptx y LibreOffice (las páginas dibujadas), para no depender solo del propio código.
 - `e2e/`: las pruebas en el navegador.
 - `scripts/`: el generador de los archivos de prueba y los comprobadores con Pillow y ffmpeg.
 
@@ -131,14 +136,16 @@ El flujo `ci.yml` ejecuta también las pruebas en cada pull request, incluidas l
 
 ## English summary
 
-**Lookr** shows what your files reveal before you share them, and removes it from photos and videos without re-encoding. Everything runs in your browser: it is a static site whose Content Security Policy (`connect-src 'none'`) stops the page from connecting anywhere, and it works offline. The interface is in Spanish and English, with light and dark themes.
+**Lookr** shows what your files reveal before you share them, and removes it from photos, videos, audio and Office documents without re-encoding. Everything runs in your browser: it is a static site whose Content Security Policy (`connect-src 'none'`) stops the page from connecting anywhere, and it works offline. The interface is in Spanish and English, with light and dark themes.
 
 - Cleans JPEG, PNG, WebP, GIF, SVG, HEIC/HEIF, AVIF, MP4 and MOV: EXIF (GPS, serial numbers, MakerNote, thumbnails), XMP, IPTC/Photoshop, PNG text chunks, QuickTime/MP4 metadata, data after the end of the image (motion photos) and C2PA Content Credentials.
-- Inspects any other file, read only: its real type (even with a misleading extension), document metadata (PDF, Office, OpenDocument), macros, audio and video tags, archive contents and secrets inside the content, with advice on how to clean it.
+- Cleans MP3, M4A, FLAC and WAV tags (ID3v1/v2, APE, Lyrics3, Vorbis comments, LIST INFO, bext, iXML, XMP, cover art) with the sound left byte for byte the same.
+- Cleans Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx`, macro-enabled files and templates): document properties, comment and tracked-change authors and dates (kept as "Author"), Microsoft accounts, the folder a workbook was saved in, local paths in templates and links, thumbnails, sensitivity labels, parts no longer used and the metadata of the pictures inside. Text, cells, slides and macros are not touched; secrets written in the content itself are shown separately, because cleaning does not remove them.
+- Inspects any other file, read only: its real type (even with a misleading extension), document metadata (PDF, OpenDocument, legacy Office), macros, other audio and video tags, archive contents and secrets inside the content, with advice on how to clean it. A photo cut short is inspected instead of being called clean.
 - Recognises AI metadata from Stable Diffusion WebUI, ComfyUI, InvokeAI, Fooocus, SwarmUI, Draw Things, NovelAI and Midjourney, the IPTC Digital Source Type label and C2PA manifests.
 - Finds secrets that leaked into metadata: Google, OpenAI and Anthropic API keys, Hugging Face tokens, Discord webhooks, file paths that contain your user name, and more.
-- Lossless cleaning: image data is copied byte for byte, animations are kept, and every output is re-analysed and checked against the original.
-- Modes: *Privacy* (default; keeps the AI label), *Location only*, *Protect my prompt*, *Remove everything* and *Custom*. Optional neutral file names (`photo-1.jpg`).
+- Lossless cleaning: image and sound data are copied byte for byte, animations are kept, and every output is re-analysed and checked against the original.
+- Modes: *Privacy* (default; keeps the AI label), *Location only*, *Protect my prompt*, *Remove everything* and *Custom*. Optional neutral file names (`photo-1.jpg`, `audio-1.mp3`, `document-1.docx`).
 - When a file has to change, its C2PA signature no longer holds, so Lookr removes the manifest and writes the standard IPTC AI label instead.
 - On phones the main button opens the share sheet; batches are shared together or downloaded as a ZIP. Installable PWA that, on Android, receives files shared from other apps.
 

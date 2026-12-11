@@ -431,9 +431,10 @@ input[type='radio'] {
 }
 
 .drop-formats {
-  max-width: 46ch;
+  max-width: 54ch;
   font-size: var(--tiny);
   color: var(--muted);
+  text-wrap: pretty;
 }
 
 .examples {
@@ -1115,6 +1116,13 @@ input[type='radio'] {
 }
 
 .section.secrets.low h3 {
+  color: var(--text);
+}
+
+.secrets-note {
+  margin: 6px 0 0;
+  max-width: 68ch;
+  font-size: 0.9rem;
   color: var(--text);
 }
 
@@ -2004,4 +2012,16 @@ input[type='radio'] {
   .xray-scan {
     display: none;
   }
+}
+
+/* The Undo button of the notice, on its dark background. */
+.notice .btn {
+  min-height: 36px;
+  border-color: rgb(127 127 127 / 55%);
+  color: inherit;
+  font-weight: 600;
+}
+
+.notice .btn:hover {
+  background: rgb(127 127 127 / 25%);
 }

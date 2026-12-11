@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const example = (name: string) => fileURLToPath(new URL(`../src/examples/${name}`, import.meta.url));
+const fixture = (name: string) => fileURLToPath(new URL(`../tests/fixtures/generated/${name}`, import.meta.url));
 
 function contains(bytes: Uint8Array, text: string): boolean {
   return Buffer.from(bytes).includes(Buffer.from(text));
@@ -148,6 +149,32 @@ test('several files: the ones Lookr cleans go in one ZIP, the others are inspect
   expect(Object.keys(files).sort()).toEqual(['ai-comfyui-limpia.png', 'camera-limpia.jpg']);
   expect(contains(files['camera-limpia.jpg'], 'Canon')).toBe(false);
   expect(contains(files['ai-comfyui-limpia.png'], 'AIza')).toBe(false);
+  await expectAccessible(page);
+});
+
+test('a song and a spreadsheet are cleaned; a path written in a cell is shown, and kept', async ({ page }) => {
+  await page.goto('./');
+  await page.locator('input[type=file]').first().setInputFiles([fixture('other/accounts.xlsx'), fixture('other/song.mp3')]);
+  await expect(page.locator('.card')).toHaveCount(2);
+  await expect(page.locator('.card.reading')).toHaveCount(0);
+  await expect(page.locator('.card.inspect')).toHaveCount(0);
+  const sheet = page.locator('.card', { hasText: 'accounts.xlsx' });
+  await expect(sheet.getByText('Autor', { exact: true })).toBeVisible();
+  const kept = sheet.locator('.section.secrets', { hasText: 'En el contenido: limpiar no lo quita' });
+  await expect(kept).toContainText('xl/worksheets/sheet2.xml');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Limpiar 2 y descargar ZIP' }).click();
+  const files = unzipSync(new Uint8Array(readFileSync(await (await download).path())));
+  expect(Object.keys(files).sort()).toEqual(['accounts-limpia.xlsx', 'song-limpia.mp3']);
+  const parts = unzipSync(files['accounts-limpia.xlsx']);
+  for (const [name, bytes] of Object.entries(parts)) for (const secret of ['María', 'maria.lopez', 'absPath']) expect(contains(bytes, secret), `${secret} in ${name}`).toBe(false);
+  for (const secret of ['Grabaciones', 'Lavf']) expect(contains(files['song-limpia.mp3'], secret), secret).toBe(false);
+  await expect(sheet.getByText(/Contenido idéntico/)).toBeVisible();
+  // A rotated photo inside the workbook is no reason to talk about orientation.
+  await expect(sheet.getByText('Orientación conservada.')).toHaveCount(0);
+  await expect(page.locator('.card', { hasText: 'song.mp3' }).getByText(/Sonido idéntico/)).toBeVisible();
+  // What is written in the cells is still there, and the card still says so.
+  await expect(kept).toBeVisible();
   await expectAccessible(page);
 });
 

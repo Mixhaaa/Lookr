@@ -1,5 +1,6 @@
 // All the text of the interface, in English (same keys as es.ts).
 
+import type { Media } from '../core';
 import type { Strings } from './es';
 
 export const en: Strings = {
@@ -24,7 +25,7 @@ export const en: Strings = {
     choose: 'Choose files',
     drag: 'or drag them here',
     paste: (keys: string) => `You can also paste them with ${keys}.`,
-    formats: 'Cleans photos (JPEG, PNG, WebP, GIF, HEIC, AVIF, SVG) and videos (MP4, MOV). Inspects any other file.',
+    formats: 'Cleans photos (JPEG, PNG, WebP, GIF, HEIC, AVIF, SVG), videos (MP4, MOV), audio (MP3, M4A, FLAC, WAV) and Word, Excel and PowerPoint files. Inspects any other file.',
     more: 'Add files',
     examples: 'Or try an example:',
     overlay: 'Drop the files to inspect them',
@@ -46,9 +47,9 @@ export const en: Strings = {
   how: {
     title: 'How it works',
     steps: [
-      { title: 'Choose your files', body: 'Photos, videos or any other file. They never leave your device.' },
-      { title: 'See what they reveal', body: 'Location, device, author, dates, AI prompts, keys and paths with your name.' },
-      { title: 'Save or share the clean copy', body: 'No re-compression: the picture and the sound stay identical, and that is checked.' },
+      { title: 'Choose your files', body: 'Photos, videos, audio, Office documents or any other file. They never leave your device.' },
+      { title: 'See what they reveal', body: 'Location, device, author, dates, who commented, AI prompts, keys and paths with your name.' },
+      { title: 'Save or share the clean copy', body: 'No re-compression: the picture, the sound and the content stay identical, and that is checked.' },
     ],
   },
   privacy: {
@@ -70,7 +71,7 @@ export const en: Strings = {
     privacy: { name: 'Privacy', badge: 'Recommended', desc: 'Removes everything that identifies you. Keeps the label that says an image is AI.' },
     location: { name: 'Location only', desc: 'Removes the location and any keys. Keeps the camera, dates and author.' },
     prompt: { name: 'Protect my prompt', desc: 'Removes only the prompt, settings, workflow and keys.' },
-    everything: { name: 'Remove all', desc: 'Keeps only what the image needs to look the same: color profile and orientation.' },
+    everything: { name: 'Remove all', desc: 'Keeps only what the file needs to look, sound or open the same, such as the color profile and orientation.' },
     custom: { name: 'Custom', desc: 'Choose which kinds of data to remove.' },
     sensitive: 'Always remove data that contains keys, tokens or paths with your user name',
     names: 'Save with neutral names',
@@ -84,13 +85,13 @@ export const en: Strings = {
     software: { name: 'Software and history', desc: 'What it was edited with, document IDs' },
     description: { name: 'Titles and descriptions', desc: 'Captions, keywords, comments' },
     camera: { name: 'Camera settings', desc: 'Exposure, aperture, ISO, flash' },
-    thumbnail: { name: 'Thumbnails', desc: 'Small copies of the image (maybe from before it was edited)' },
+    thumbnail: { name: 'Thumbnails', desc: 'Small copies of the image or of the first page (maybe from before it was edited)' },
     'ai-params': { name: 'AI prompt and settings', desc: 'Prompt, seed, model, workflow' },
     c2pa: { name: 'Content Credentials (C2PA)', desc: 'Signed history of how it was made and edited' },
     'ai-label': { name: 'Source label', desc: 'Standard (IPTC) statement that the image is AI' },
-    hidden: { name: 'Hidden data', desc: 'Videos, extra images and data after the end' },
+    hidden: { name: 'Hidden data', desc: 'Videos, extra images, parts no longer used and data after the end' },
     other: { name: 'Other', desc: 'Unclassified data' },
-    technical: { name: 'Technical', desc: 'Needed to show the image the same: always kept' },
+    technical: { name: 'Technical', desc: 'Needed to show, play or open the file the same: always kept' },
   },
   sections: {
     secrets: 'Sensitive data found',
@@ -99,6 +100,8 @@ export const en: Strings = {
     technical: 'Technical (kept)',
     technicalReadOnly: 'Technical',
     content: 'Inside the content',
+    contentKept: 'In the content: cleaning does not remove it',
+    contentKeptNote: 'It is written in the document itself (text, cells, slides or links), and Lookr does not change the content. Delete it in Word, Excel or PowerPoint before you share the file.',
   },
   secretTypes: {
     'google-api-key': 'Google API key (Gemini)',
@@ -147,7 +150,7 @@ export const en: Strings = {
     },
     'hidden-data': {
       title: 'There is hidden data',
-      body: 'The file goes on after the end of the image. That data can be read.',
+      body: 'The file goes on after its content ends. That data can be read.',
     },
     'unknown-critical-chunk': {
       title: 'Unknown parts',
@@ -160,6 +163,14 @@ export const en: Strings = {
     'remote-credentials': {
       title: 'Content Credentials online',
       body: 'The file links to Content Credentials stored online. Removing the link does not delete that copy.',
+    },
+    macros: {
+      title: 'It has macros',
+      body: 'It carries code that can run when it is opened, and cleaning does not remove it. Do not enable macros if you were not expecting this file.',
+    },
+    truncated: {
+      title: 'Incomplete file',
+      body: 'The file ends early (it was cut off while copying or downloading). Lookr removes the metadata and leaves the rest as it is, so it may look or sound cut off.',
     },
     'stealth-pixels': {
       title: 'Data hidden in the pixels',
@@ -213,6 +224,7 @@ export const en: Strings = {
     'iptc-digest-dropped': 'Photoshop’s IPTC digest, which would no longer match, was removed.',
     'nothing-to-remove': 'There is nothing to remove with this mode.',
     'ai-label-skipped': 'The AI label could not be added without touching the data at the end of the file.',
+    'ai-label-unsupported': 'This format has no standard place for the AI label, so it was not added.',
   },
   sourceTypes: {
     trainedAlgorithmicMedia: 'Generated with AI',
@@ -266,9 +278,12 @@ export const en: Strings = {
       shareFailed: 'It could not be shared. Try downloading it.',
     },
   },
+  typeNames: { text: '', eml: '', script: 'code', lnk: 'Windows shortcut', unknown: '' },
   inspect: {
+    empty: 'Empty file',
     readOnly: 'Lookr cannot clean this kind of file, but it shows you what it reveals.',
     damaged: 'It seems damaged, so Lookr cannot clean it. This is what it could read.',
+    incomplete: 'It is incomplete (it was cut off before the end), so Lookr cannot clean it. This is what the part that is left reveals.',
     tooBig: 'It is too large to clean in the browser (200 MB at most). This is what it reveals.',
     claimed: (claimed: string) => `the name says ${claimed}`,
     nothing: 'Nothing that identifies you was found.',
@@ -352,16 +367,25 @@ export const en: Strings = {
   result: {
     done: 'Clean',
     sizes: (a: string, b: string) => `${a} → ${b}`,
-    identical: 'Identical image: the pixels and the color profile have not changed.',
-    identicalVideo: 'Identical video: the picture and the sound have not changed.',
-    notIdentical: 'Lookr could not confirm that the image is identical. Check the result before sharing it.',
+    identical: {
+      image: 'Identical image: the pixels and the color profile have not changed.',
+      video: 'Identical video: the picture and the sound have not changed.',
+      audio: 'Identical sound: the audio has not changed.',
+      document: 'Identical content: the text, the pictures and the layout have not changed.',
+    },
+    notIdentical: 'Lookr could not confirm that the content is identical. Check the result before sharing it.',
     checking: 'Checking the clean file…',
     orientation: 'Orientation kept.',
     noPersonal: 'No personal data is left.',
-    onlyTechnical: (n: number) =>
-      n === 0 ? 'No metadata is left.' : n === 1 ? 'Only 1 technical item is left, needed to show it the same.' : `Only ${n} technical items are left, needed to show it the same.`,
+    onlyTechnical: (n: number, media: Media) => {
+      const why = { image: 'show it the same', video: 'play it the same', audio: 'play it the same', document: 'open it the same' }[media];
+      return n === 0 ? 'No metadata is left.' : n === 1 ? `Only 1 technical item is left, needed to ${why}.` : `Only ${n} technical items are left, needed to ${why}.`;
+    },
     left: (n: number) => (n === 1 ? '1 item is left:' : `${n} items are left:`),
     savedAs: (name: string) => `Saved as ${name}`,
+    announce: (name: string, left: number) =>
+      left === 0 ? `${name} is ready: no personal data is left.` : left === 1 ? `${name} is ready. 1 item is left.` : `${name} is ready. ${left} items are left.`,
+    announceNothing: (name: string) => `${name}: there is nothing to remove in this mode.`,
   },
   batch: {
     title: 'Your files',
@@ -372,12 +396,16 @@ export const en: Strings = {
     shareDone: (n: number) => (n === 1 ? 'Share' : `Share all ${n}`),
     zip: 'Download ZIP',
     clear: 'Clear list',
+    cleared: (n: number) => (n === 1 ? 'You removed the file from the list.' : `You removed the ${n} files from the list.`),
+    undo: 'Undo',
     zipName: 'clean-files.zip',
     working: 'Cleaning…',
   },
   names: {
     image: 'photo',
     video: 'video',
+    audio: 'audio',
+    document: 'document',
   },
   suffix: '-clean',
   footer: {
@@ -578,6 +606,32 @@ export const en: Strings = {
     Accounts: 'Accounts',
     absPath: 'Folder it was saved in',
     ExternalLink: 'Link to another file',
+    'cp:keywords': 'Keywords',
+    'cp:category': 'Category',
+    'cp:lastPrinted': 'Last printed',
+    'cp:contentStatus': 'Status',
+    'cp:version': 'Version',
+    'dc:language': 'Language',
+    'dc:identifier': 'Identifier',
+    Characters: 'Characters',
+    CharactersWithSpaces: 'Characters with spaces',
+    Lines: 'Lines',
+    Paragraphs: 'Paragraphs',
+    Slides: 'Slides',
+    Notes: 'Notes',
+    HiddenSlides: 'Hidden slides',
+    MMClips: 'Media clips',
+    PresentationFormat: 'Presentation format',
+    DocSecurity: 'Document protection',
+    HyperlinkBase: 'Base of the links',
+    TitlesOfParts: 'Names of sheets or slides',
+    CommentDates: 'Comment dates',
+    RevisionDates: 'Change dates',
+    fileSharing: 'Reserved by',
+    LabelInfo: 'Sensitivity label',
+    customXml: 'Added XML data',
+    DigitalSignature: 'Digital signature',
+    UnusedPart: 'Unused inner file',
     Comments: 'Comments',
     Attachments: 'Attached files',
     PDFVersion: 'PDF version',

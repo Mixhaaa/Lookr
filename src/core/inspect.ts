@@ -23,7 +23,7 @@ import { openOle, readMsgProperties, readPropertySet, type OleProperty } from '.
 import { parsePdf, pdfDate } from './pdf';
 import { findSecrets } from './secrets';
 import { bytesSource, type Source } from './source';
-import type { Analysis, Field, Group, Kind, SecretMatch } from './types';
+import type { Analysis, ContentFinding, Field, Group, Kind } from './types';
 import { decodeEntities } from './xml';
 import { parseXmp, xmpFields } from './xmp';
 import { openZip, type ZipArchive, type ZipEntry } from './zipread';
@@ -45,11 +45,7 @@ export type InspectWarning =
   /** The file is too big: only parts of it were read. */
   | 'partial';
 
-export interface ContentFinding {
-  /** Where in the file: an entry of an archive, `text`… */
-  where: string;
-  secrets: SecretMatch[];
-}
+export type { ContentFinding };
 
 export interface Inspection {
   name: string;
@@ -293,7 +289,7 @@ function countNames(names: string[]): string {
 
 // ---------- ZIP, Office, OpenDocument, EPUB ----------
 
-const OFFICE_CORE: Record<string, Kind> = {
+export const OFFICE_CORE: Record<string, Kind> = {
   creator: 'author',
   lastModifiedBy: 'author',
   created: 'dates',
@@ -310,7 +306,7 @@ const OFFICE_CORE: Record<string, Kind> = {
   version: 'other',
   language: 'technical',
 };
-const OFFICE_APP: Record<string, Kind> = {
+export const OFFICE_APP: Record<string, Kind> = {
   Application: 'software',
   AppVersion: 'software',
   Company: 'author',
@@ -980,6 +976,15 @@ function findXmp(b: Uint8Array, r: Report): void {
 
 // ---------- entry point ----------
 
+/** A photo that cannot be cleaned (it was cut off, say): what its metadata says, as far as it goes. */
+async function inspectImage(src: Source, r: Report): Promise<void> {
+  if (src.size > PHOTO_LIMIT) return;
+  const a = r.embedded(await src.read(0, src.size));
+  if (!a) return;
+  r.addFields(a.fields);
+  if (a.location && !r.location) r.location = a.location;
+}
+
 export async function inspectOther(src: Source, name: string, embedded: EmbeddedAnalyzer): Promise<Inspection> {
   const head = await src.read(0, Math.min(src.size, 64 * 1024));
   let type = detectFileType(head);
@@ -1012,6 +1017,12 @@ export async function inspectOther(src: Source, name: string, embedded: Embedded
     case 'raw':
     case 'raf':
       await inspectTiff(src, type.id, r);
+      break;
+    case 'jpeg':
+    case 'png':
+    case 'webp':
+    case 'gif':
+      await inspectImage(src, r);
       break;
     case 'gzip':
       await inspectGzip(src, r);

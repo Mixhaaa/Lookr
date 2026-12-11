@@ -34,6 +34,14 @@ export function browserLang(): Lang {
 export let lang: Lang = stored() ?? browserLang();
 export let t: Strings = LANGS[lang];
 
+/** A size in bytes, with the decimal mark of the interface language ("2,6 KB" in Spanish). */
+export function formatSize(n: number): string {
+  const num = (v: number, digits: number) => v.toLocaleString(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${num(n / 1024, n < 10 * 1024 ? 1 : 0)} KB`;
+  return `${num(n / 1024 / 1024, 1)} MB`;
+}
+
 /** Changes the language; `remember` keeps the choice on this device. */
 export function setLang(next: Lang, remember = true): void {
   lang = next;

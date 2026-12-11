@@ -5,6 +5,7 @@ import {
   analyzeFile,
   blobSource,
   clean,
+  IncompleteFileError,
   inspectFile,
   MAX_IMAGE_SIZE,
   outputBlob,
@@ -17,7 +18,7 @@ import {
   type Preview,
   type Verification,
 } from '../core';
-import { MIME } from './names';
+import { mimeOf } from './names';
 import { detectStealth, type StealthInfo } from './stealth';
 
 export interface Output {
@@ -45,7 +46,7 @@ export interface FileItem {
   /** Any other file, inspected read only. */
   inspection?: Inspection;
   /** Why a file of a type Lookr cleans could only be inspected. */
-  inspectReason?: 'damaged' | 'too-big';
+  inspectReason?: 'damaged' | 'incomplete' | 'too-big';
   /** Picture for the card: the file itself, or an image found inside it (a cover, a thumbnail). */
   previewUrl?: string;
   previewKind?: 'image' | 'video';
@@ -74,21 +75,27 @@ function previewOf(inspection: Inspection, file: File): Pick<FileItem, 'previewU
   return {};
 }
 
+/** Picture for the card of a file Lookr cleans: the file itself, or the cover of a song. */
+function cleanPreview(a: Analysis, file: File, type: string): Pick<FileItem, 'previewUrl' | 'previewKind'> {
+  if (a.media === 'image' || a.media === 'video') return { previewUrl: URL.createObjectURL(new Blob([file], { type })), previewKind: a.media };
+  const cover = a.fields.find((f) => f.preview && f.kind === 'thumbnail')?.preview;
+  if (cover) return { previewUrl: URL.createObjectURL(new Blob([cover.bytes as Uint8Array<ArrayBuffer>], { type: cover.mime })), previewKind: 'image' };
+  return {};
+}
+
 /** Reads a file: analysis if Lookr can clean it, inspection otherwise. Never throws. */
 export async function loadFile(item: FileItem): Promise<FileItem> {
   const src = blobSource(item.file);
   let reason: FileItem['inspectReason'];
   try {
     const analysis = await analyzeFile(src, { keepBytes: false });
-    const type = MIME[analysis.format];
-    const previewUrl = URL.createObjectURL(new Blob([item.file], { type }));
-    const previewKind = analysis.format === 'mp4' || analysis.format === 'mov' ? 'video' : 'image';
+    const type = mimeOf(analysis);
     const stealth = analysis.format === 'png' ? await detectStealth(analysis.bytes, type) : undefined;
-    return { ...item, status: 'ready', analysis, previewUrl, previewKind, stealth };
+    return { ...item, status: 'ready', analysis, stealth, ...cleanPreview(analysis, item.file, type) };
   } catch (e) {
     if (!(e instanceof UnsupportedFormatError)) {
       if (item.size <= MAX_IMAGE_SIZE) console.warn(e);
-      reason = item.size > MAX_IMAGE_SIZE ? 'too-big' : 'damaged';
+      reason = item.size > MAX_IMAGE_SIZE ? 'too-big' : e instanceof IncompleteFileError ? 'incomplete' : 'damaged';
     }
   }
   // Any other file, or one that cannot be cleaned: what it is and what it reveals, read only.
@@ -106,7 +113,7 @@ export function cleanItem(item: FileItem, options: CleanOptions): Output {
   const a = item.analysis!;
   const key = optionsKey(options);
   const result = clean(a, options);
-  const type = MIME[a.format];
+  const type = mimeOf(a);
   let blob: Blob;
   if (!result.changed) blob = new Blob([item.file], { type });
   else if (result.bytes.length === result.size) blob = new Blob([result.bytes as Uint8Array<ArrayBuffer>], { type });

@@ -1,7 +1,7 @@
 // All the text of the interface, in Spanish. en.ts has the same keys in English: to add a language,
 // copy one of them, translate the values and list it in index.ts.
 
-import type { FileFamily, InspectWarning, Kind, NoteCode, SecretType, Severity, WarningCode } from '../core';
+import type { FileFamily, InspectWarning, Kind, Media, NoteCode, SecretType, Severity, WarningCode } from '../core';
 
 export const es = {
   lang: 'es',
@@ -25,7 +25,7 @@ export const es = {
     choose: 'Elegir archivos',
     drag: 'o arrástralos aquí',
     paste: (keys: string) => `También puedes pegarlos con ${keys}.`,
-    formats: 'Limpia fotos (JPEG, PNG, WebP, GIF, HEIC, AVIF, SVG) y vídeos (MP4, MOV). Revisa cualquier otro archivo.',
+    formats: 'Limpia fotos (JPEG, PNG, WebP, GIF, HEIC, AVIF, SVG), vídeos (MP4, MOV), audio (MP3, M4A, FLAC, WAV) y archivos de Word, Excel y PowerPoint. Revisa cualquier otro archivo.',
     more: 'Añadir archivos',
     examples: 'O prueba con un ejemplo:',
     overlay: 'Suelta los archivos para revisarlos',
@@ -47,9 +47,9 @@ export const es = {
   how: {
     title: 'Cómo funciona',
     steps: [
-      { title: 'Elige tus archivos', body: 'Fotos, vídeos o cualquier otro archivo. No salen de tu dispositivo.' },
-      { title: 'Mira lo que revelan', body: 'Ubicación, dispositivo, autor, fechas, prompts de IA, claves y rutas con tu nombre.' },
-      { title: 'Guarda o comparte la copia limpia', body: 'Sin volver a comprimir: la imagen y el sonido quedan idénticos, y se comprueba.' },
+      { title: 'Elige tus archivos', body: 'Fotos, vídeos, audio, documentos de Office o cualquier otro archivo. No salen de tu dispositivo.' },
+      { title: 'Mira lo que revelan', body: 'Ubicación, dispositivo, autor, fechas, quién comentó, prompts de IA, claves y rutas con tu nombre.' },
+      { title: 'Guarda o comparte la copia limpia', body: 'Sin volver a comprimir: la imagen, el sonido y el contenido quedan idénticos, y se comprueba.' },
     ],
   },
   privacy: {
@@ -71,7 +71,7 @@ export const es = {
     privacy: { name: 'Privacidad', badge: 'Recomendado', desc: 'Quita todo lo que te identifica. Mantiene la etiqueta que indica que una imagen es IA.' },
     location: { name: 'Solo ubicación', desc: 'Quita la ubicación y las claves. Mantiene la cámara, las fechas y el autor.' },
     prompt: { name: 'Proteger mi prompt', desc: 'Quita solo el prompt, los parámetros, el workflow y las claves.' },
-    everything: { name: 'Quitar todo', desc: 'Deja solo lo necesario para ver la imagen igual: perfil de color y orientación.' },
+    everything: { name: 'Quitar todo', desc: 'Deja solo lo necesario para ver, oír o abrir el archivo igual, como el perfil de color y la orientación.' },
     custom: { name: 'Personalizado', desc: 'Elige qué tipos de datos quitar.' },
     sensitive: 'Quitar siempre los datos que contengan claves, tokens o rutas con tu nombre de usuario',
     names: 'Guardar con nombres neutros',
@@ -85,13 +85,13 @@ export const es = {
     software: { name: 'Programas e historial', desc: 'Con qué se editó, identificadores de documento' },
     description: { name: 'Títulos y descripciones', desc: 'Pies de foto, palabras clave, comentarios' },
     camera: { name: 'Ajustes de cámara', desc: 'Exposición, apertura, ISO, flash' },
-    thumbnail: { name: 'Miniaturas', desc: 'Copias pequeñas de la imagen (pueden ser de antes de editarla)' },
+    thumbnail: { name: 'Miniaturas', desc: 'Copias pequeñas de la imagen o de la primera página (pueden ser de antes de editarla)' },
     'ai-params': { name: 'Prompt y parámetros de IA', desc: 'Prompt, semilla, modelo, workflow' },
     c2pa: { name: 'Content Credentials (C2PA)', desc: 'Historial firmado de cómo se creó y editó' },
     'ai-label': { name: 'Etiqueta de origen', desc: 'Declaración estándar (IPTC) de que la imagen es IA' },
-    hidden: { name: 'Datos ocultos', desc: 'Vídeos, imágenes extra y datos después del final' },
+    hidden: { name: 'Datos ocultos', desc: 'Vídeos, imágenes extra, partes que ya no se usan y datos después del final' },
     other: { name: 'Otros', desc: 'Datos sin clasificar' },
-    technical: { name: 'Técnico', desc: 'Necesario para ver la imagen igual: siempre se mantiene' },
+    technical: { name: 'Técnico', desc: 'Necesario para ver, oír o abrir el archivo igual: siempre se mantiene' },
   } satisfies Record<Kind, { name: string; desc: string }>,
   sections: {
     secrets: 'Datos sensibles encontrados',
@@ -100,6 +100,8 @@ export const es = {
     technical: 'Técnico (se mantiene)',
     technicalReadOnly: 'Técnico',
     content: 'Dentro del contenido',
+    contentKept: 'En el contenido: limpiar no lo quita',
+    contentKeptNote: 'Está escrito en el propio documento (texto, celdas, diapositivas o enlaces) y Lookr no cambia el contenido. Bórralo en Word, Excel o PowerPoint antes de compartirlo.',
   },
   secretTypes: {
     'google-api-key': 'Clave de API de Google (Gemini)',
@@ -148,7 +150,7 @@ export const es = {
     },
     'hidden-data': {
       title: 'Hay datos escondidos',
-      body: 'El archivo sigue después del final de la imagen. Esos datos se pueden leer.',
+      body: 'El archivo sigue después de donde termina su contenido. Esos datos se pueden leer.',
     },
     'unknown-critical-chunk': {
       title: 'Partes desconocidas',
@@ -161,6 +163,14 @@ export const es = {
     'remote-credentials': {
       title: 'Content Credentials en internet',
       body: 'El archivo enlaza a unas Content Credentials guardadas en línea. Quitar el enlace no borra esa copia.',
+    },
+    macros: {
+      title: 'Tiene macros',
+      body: 'Lleva código que se puede ejecutar al abrirlo, y limpiar no lo quita. No actives las macros si no esperabas este archivo.',
+    },
+    truncated: {
+      title: 'Archivo incompleto',
+      body: 'El archivo termina antes de tiempo (se cortó al copiarlo o al descargarlo). Lookr quita los metadatos y deja el resto tal cual, así que puede verse o sonar cortado.',
     },
     'stealth-pixels': {
       title: 'Datos escondidos en los píxeles',
@@ -214,6 +224,7 @@ export const es = {
     'iptc-digest-dropped': 'Se ha quitado el resumen IPTC de Photoshop, que ya no coincidiría.',
     'nothing-to-remove': 'No hay nada que quitar con este modo.',
     'ai-label-skipped': 'No se ha podido añadir la etiqueta de IA sin tocar los datos que hay al final del archivo.',
+    'ai-label-unsupported': 'Este formato no tiene un sitio estándar para la etiqueta de IA, así que no se ha añadido.',
   } satisfies Record<NoteCode, string>,
   sourceTypes: {
     trainedAlgorithmicMedia: 'Generada con IA',
@@ -267,9 +278,13 @@ export const es = {
       shareFailed: 'No se ha podido compartir. Prueba a descargarlo.',
     },
   },
+  /** Types whose name is a description, not a format: translated (empty: the family says it). */
+  typeNames: { text: '', eml: '', script: 'código', lnk: 'acceso directo de Windows', unknown: '' },
   inspect: {
+    empty: 'Archivo vacío',
     readOnly: 'Lookr no puede limpiar este tipo de archivo, pero te enseña lo que revela.',
     damaged: 'Parece dañado, así que Lookr no puede limpiarlo. Esto es lo que ha podido leer.',
+    incomplete: 'Está incompleto (se cortó antes de terminar), así que Lookr no puede limpiarlo. Esto es lo que revela la parte que queda.',
     tooBig: 'Es demasiado grande para limpiarlo en el navegador (máximo 200 MB). Esto es lo que revela.',
     claimed: (claimed: string) => `el nombre dice ${claimed}`,
     nothing: 'No se ha encontrado nada que te identifique.',
@@ -353,16 +368,25 @@ export const es = {
   result: {
     done: 'Limpia',
     sizes: (a: string, b: string) => `${a} → ${b}`,
-    identical: 'Imagen idéntica: los píxeles y el perfil de color no han cambiado.',
-    identicalVideo: 'Vídeo idéntico: la imagen y el sonido no han cambiado.',
-    notIdentical: 'No se ha podido comprobar que la imagen sea idéntica. Revisa el resultado antes de compartirlo.',
+    identical: {
+      image: 'Imagen idéntica: los píxeles y el perfil de color no han cambiado.',
+      video: 'Vídeo idéntico: la imagen y el sonido no han cambiado.',
+      audio: 'Sonido idéntico: el audio no ha cambiado.',
+      document: 'Contenido idéntico: el texto, las imágenes y el formato no han cambiado.',
+    } satisfies Record<Media, string>,
+    notIdentical: 'No se ha podido comprobar que el contenido sea idéntico. Revisa el resultado antes de compartirlo.',
     checking: 'Comprobando el archivo limpio…',
     orientation: 'Orientación conservada.',
     noPersonal: 'No queda ningún dato personal.',
-    onlyTechnical: (n: number) =>
-      n === 0 ? 'No queda ningún metadato.' : n === 1 ? 'Solo queda 1 dato técnico, necesario para verla igual.' : `Solo quedan ${n} datos técnicos, necesarios para verla igual.`,
+    onlyTechnical: (n: number, media: Media) => {
+      const why = { image: 'verla igual', video: 'verlo igual', audio: 'oírlo igual', document: 'abrirlo igual' }[media];
+      return n === 0 ? 'No queda ningún metadato.' : n === 1 ? `Solo queda 1 dato técnico, necesario para ${why}.` : `Solo quedan ${n} datos técnicos, necesarios para ${why}.`;
+    },
     left: (n: number) => (n === 1 ? 'Queda 1 dato:' : `Quedan ${n} datos:`),
     savedAs: (name: string) => `Se guarda como ${name}`,
+    announce: (name: string, left: number) =>
+      left === 0 ? `${name} está listo: no queda ningún dato personal.` : left === 1 ? `${name} está listo. Queda 1 dato.` : `${name} está listo. Quedan ${left} datos.`,
+    announceNothing: (name: string) => `${name}: con este modo no hay nada que quitar.`,
   },
   batch: {
     title: 'Tus archivos',
@@ -373,12 +397,16 @@ export const es = {
     shareDone: (n: number) => (n === 1 ? 'Compartir' : `Compartir los ${n}`),
     zip: 'Descargar ZIP',
     clear: 'Vaciar lista',
+    cleared: (n: number) => (n === 1 ? 'Has quitado el archivo de la lista.' : `Has quitado los ${n} archivos de la lista.`),
+    undo: 'Deshacer',
     zipName: 'archivos-limpios.zip',
     working: 'Limpiando…',
   },
   names: {
     image: 'foto',
     video: 'video',
+    audio: 'audio',
+    document: 'documento',
   },
   suffix: '-limpia',
   footer: {
@@ -581,6 +609,32 @@ export const es = {
     Accounts: 'Cuentas',
     absPath: 'Carpeta donde se guardó',
     ExternalLink: 'Enlace a otro archivo',
+    'cp:keywords': 'Palabras clave',
+    'cp:category': 'Categoría',
+    'cp:lastPrinted': 'Última impresión',
+    'cp:contentStatus': 'Estado',
+    'cp:version': 'Versión',
+    'dc:language': 'Idioma',
+    'dc:identifier': 'Identificador',
+    Characters: 'Caracteres',
+    CharactersWithSpaces: 'Caracteres con espacios',
+    Lines: 'Líneas',
+    Paragraphs: 'Párrafos',
+    Slides: 'Diapositivas',
+    Notes: 'Notas',
+    HiddenSlides: 'Diapositivas ocultas',
+    MMClips: 'Clips multimedia',
+    PresentationFormat: 'Formato de presentación',
+    DocSecurity: 'Protección del documento',
+    HyperlinkBase: 'Base de los enlaces',
+    TitlesOfParts: 'Nombres de hojas o diapositivas',
+    CommentDates: 'Fechas de comentarios',
+    RevisionDates: 'Fechas de cambios',
+    fileSharing: 'Reservado por',
+    LabelInfo: 'Etiqueta de confidencialidad',
+    customXml: 'Datos XML añadidos',
+    DigitalSignature: 'Firma digital',
+    UnusedPart: 'Archivo interno sin usar',
     Comments: 'Comentarios',
     Attachments: 'Archivos adjuntos',
     PDFVersion: 'Versión de PDF',

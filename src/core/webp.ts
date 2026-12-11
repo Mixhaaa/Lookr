@@ -66,13 +66,21 @@ export function parseWebp(b: Uint8Array): ParsedFile {
   const riffEnd = Math.min(b.length, 8 + u32le(b, 4));
   const chunks: Chunk[] = [];
   let o = 12;
-  let damaged = riffEnd < 8 + u32le(b, 4);
+  // A file shorter than its RIFF size says was cut off.
+  const short = riffEnd < 8 + u32le(b, 4);
+  let damaged = false;
+  let cut: Chunk | undefined;
   while (o + 8 <= riffEnd) {
     const fourcc = ascii(b, o, o + 4);
     const size = u32le(b, o + 4);
     const dataEnd = o + 8 + size;
     if (dataEnd > riffEnd) {
-      damaged = true;
+      if (short && riffEnd === b.length) {
+        // The file ends inside this chunk: what is left of it is still read (and shown).
+        cut = { fourcc, start: o, end: riffEnd, data: b.subarray(o + 8, riffEnd), role: { r: 'keep' } };
+        chunks.push(cut);
+        o = riffEnd;
+      } else damaged = true;
       break;
     }
     const end = Math.min(riffEnd, dataEnd + (size % 2));
@@ -89,7 +97,7 @@ export function parseWebp(b: Uint8Array): ParsedFile {
   let exifN = 0;
   let xmpN = 0;
 
-  chunks.forEach((c, i) => {
+  const describe = (c: Chunk, i: number) => {
     const f = c.fourcc;
     if (f === 'VP8X') {
       c.role = { r: 'vp8x' };
@@ -142,7 +150,25 @@ export function parseWebp(b: Uint8Array): ParsedFile {
     const id = `chunk${i}`;
     fields.push({ id, kind: 'other', group: 'WebP', key: f.trim() || 'chunk', where: f, value: '', size: c.data.length, secrets: findSecrets(decodeText(c.data.subarray(0, 65536))) });
     c.role = { r: 'field', id };
+  };
+  chunks.forEach((c, i) => {
+    if (c !== cut) return describe(c, i);
+    // What is left of a cut chunk is read as far as it goes; if that says nothing, it is shown as is.
+    const before = fields.length;
+    try {
+      describe(c, i);
+    } catch {
+      /* shown below */
+    }
+    if (!IMAGE_CHUNKS.has(c.fourcc) && c.fourcc !== 'VP8X' && !fields.slice(before).some((f) => f.kind !== 'technical')) {
+      fields.push({ id: `chunk${i}`, kind: 'other', group: 'WebP', key: c.fourcc.trim() || 'chunk', where: c.fourcc, value: '', size: c.data.length, secrets: findSecrets(decodeText(c.data.subarray(0, 65536))) });
+    }
   });
+  // Without image data there is no picture at all; a cut metadata chunk cannot be cleaned either.
+  const pixels = chunks.some((c) => c.fourcc === 'VP8 ' || c.fourcc === 'VP8L' || c.fourcc === 'ANMF');
+  const incomplete = !pixels || (!!cut && !IMAGE_CHUNKS.has(cut.fourcc));
+  if (short && !incomplete) warnings.push('truncated');
+  if (short && !cut && !damaged && o < riffEnd) damaged = true;
 
   if (tail && tail.length) {
     fields.push({ id: 'trailer', kind: 'hidden', group: 'WebP', key: 'TrailingData', where: 'RIFF', value: 'data', size: tail.length, secrets: findSecrets(decodeText(tail.subarray(0, 65536))) });
@@ -229,5 +255,6 @@ export function parseWebp(b: Uint8Array): ParsedFile {
     orientation: exifParsed ? orientation(exifParsed) : 1,
     write,
     essence,
+    incomplete,
   };
 }

@@ -2,7 +2,7 @@
 
 import type { C2paDetails } from './c2pa';
 import type { Patched } from './source';
-import type { Field, Format, Group, Kind, SecretMatch, WarningCode, WriteContext } from './types';
+import type { ContentFinding, Field, Format, Group, Kind, Media, SecretMatch, WarningCode, WriteContext } from './types';
 
 export interface ParsedFile {
   format: Format;
@@ -21,6 +21,16 @@ export interface ParsedFile {
   write(ctx: WriteContext): Uint8Array | Patched;
   /** The parts that define what the image looks like (pixels, color profile, animation). */
   essence(): Uint8Array[];
+  /** The file ends before its image data, or inside its metadata (see `Analysis.incomplete`). */
+  incomplete?: boolean;
+  /** When the format does not say it: an MP4 with only sound is audio (M4A). */
+  media?: Media;
+  /** Keys and personal paths in the content itself (a document's text), which cleaning leaves. */
+  content?: ContentFinding[];
+  /** See `Analysis.mime`. */
+  mime?: string;
+  ext?: string;
+  label?: string;
 }
 
 export function removedFn(ctx: WriteContext): (id: string) => boolean {

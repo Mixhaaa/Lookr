@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setLang } from '../src/i18n';
-import { nameRevealsDate, outputName, suffixed } from '../src/app/names';
+import { formatLabel, mimeOf, nameRevealsDate, outputName, suffixed } from '../src/app/names';
 
 describe('file names', () => {
   it('notices dates in the names phones and apps give', () => {
@@ -17,13 +17,24 @@ describe('file names', () => {
   });
 
   it('neutral names say nothing but the kind of file and its number', () => {
+    const jpeg = { format: 'jpeg', media: 'image' } as const;
     setLang('es', false);
-    expect(outputName('IMG_20260501_102030.jpg', 'jpeg', 3, true, true)).toBe('foto-3.jpg');
-    expect(outputName('VID_20260501.MOV', 'mov', 1, true, false)).toBe('video-1.mov');
-    expect(outputName('IMG_20260501_102030.jpg', 'jpeg', 3, false, true)).toBe('IMG_20260501_102030-limpia.jpg');
-    expect(outputName('limpia.jpg', 'jpeg', 1, false, false)).toBe('limpia.jpg');
+    expect(outputName('IMG_20260501_102030.jpg', jpeg, 3, true, true)).toBe('foto-3.jpg');
+    expect(outputName('VID_20260501.MOV', { format: 'mov', media: 'video' }, 1, true, false)).toBe('video-1.mov');
+    expect(outputName('IMG_20260501_102030.jpg', jpeg, 3, false, true)).toBe('IMG_20260501_102030-limpia.jpg');
+    expect(outputName('limpia.jpg', jpeg, 1, false, false)).toBe('limpia.jpg');
+    expect(outputName('Grabación 12.m4a', { format: 'mp4', media: 'audio' }, 1, true, true)).toBe('audio-1.m4a');
+    expect(outputName('Cumpleaños.mp3', { format: 'mp3', media: 'audio' }, 2, true, true)).toBe('audio-2.mp3');
+    expect(outputName('Presupuesto de María.xlsm', { format: 'xlsx', media: 'document', ext: 'xlsm' }, 1, true, true)).toBe('documento-1.xlsm');
     setLang('en', false);
-    expect(outputName('IMG_1.heic', 'heic', 2, true, true)).toBe('photo-2.heic');
-    expect(outputName('IMG_1.heic', 'heic', 2, false, true)).toBe('IMG_1-clean.heic');
+    expect(outputName('IMG_1.heic', { format: 'heic', media: 'image' }, 2, true, true)).toBe('photo-2.heic');
+    expect(outputName('IMG_1.heic', { format: 'heic', media: 'image' }, 2, false, true)).toBe('IMG_1-clean.heic');
+  });
+
+  it('an MP4 with only sound is an M4A', () => {
+    expect(mimeOf({ format: 'mp4', media: 'audio' })).toBe('audio/mp4');
+    expect(formatLabel({ format: 'mp4', media: 'audio' })).toBe('M4A');
+    expect(mimeOf({ format: 'mp4', media: 'video' })).toBe('video/mp4');
+    expect(formatLabel({ format: 'mp4', media: 'video' })).toBe('MP4');
   });
 });

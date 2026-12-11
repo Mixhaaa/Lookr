@@ -52,12 +52,21 @@ describe('animated.gif (XMP, IPTC, comments, a token in an application block, a 
     expect(after.fields).toHaveLength(a.fields.length - 1);
   });
 
-  it('a damaged GIF is read as far as possible and the rest is kept', () => {
-    const cut = bytes.slice(0, 900);
+  it('a GIF cut inside its XMP is read as far as possible, and only inspected', () => {
+    const d = analyze(bytes.slice(0, 900));
+    expect(d.incomplete).toBe(true);
+    expect(d.fields.some((f) => f.kind === 'location')).toBe(true);
+    expect(field(d, 'dc:creator')).toBeDefined();
+    expect(() => clean(d, PRESETS.everything)).toThrow();
+  });
+
+  it('a GIF cut inside its frames is cleaned, and the rest is kept', () => {
+    const cut = bytes.slice(0, 1900);
     const d = analyze(cut);
-    expect(d.warnings).toContain('damaged-metadata');
+    expect(d.warnings).toContain('truncated');
     const r = clean(d, PRESETS.everything);
     expect(r.bytes.length).toBeLessThanOrEqual(cut.length + 1);
+    expect(analyze(r.bytes).fields.filter((f) => f.kind !== 'technical')).toEqual([]);
   });
 });
 

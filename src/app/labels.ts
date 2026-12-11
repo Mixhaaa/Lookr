@@ -1,8 +1,8 @@
 // Display helpers: friendly names for metadata keys, icons per kind and per type of file, values.
 
 import type { FunctionComponent } from 'preact';
-import { formatBytes, sourceTypeTerm, type Field, type FileFamily, type Kind } from '../core';
-import { t, type Strings } from '../i18n';
+import { sourceTypeTerm, type Field, type FileFamily, type Kind } from '../core';
+import { formatSize, t, type Strings } from '../i18n';
 import {
   IconAperture,
   IconArchive,
@@ -77,6 +77,9 @@ let lowerKeys = new Map<string, string>();
 /** The friendly name of a key, in the current language (Vorbis and Matroska keys in any case). */
 export function fieldLabel(f: Field): string {
   if (f.key.startsWith('TXXX:')) return f.key.slice(5);
+  // Microsoft's sensitivity labels: MSIP_Label_<id>_Owner, _SetDate, _Name…
+  const msip = /^MSIP_Label_[\w-]+?_(Enabled|SetDate|Method|Name|SiteId|ActionId|ContentBits|Owner|Application|Extended_MSFT_Method)$/.exec(f.key);
+  if (msip) return `${t.keys['LabelInfo']} · ${msip[1]}`;
   const exact = t.keys[f.key];
   if (exact) return exact;
   if (indexFor !== t) {
@@ -111,11 +114,11 @@ export function displayValue(f: Field): string {
   if (isSourceTypeField(f)) return sourceTypeLabel(f.value) ?? f.value;
   if (f.key === 'TrailingData') {
     const what = t.field.trailing[f.value] ?? t.field.trailing.data;
-    return f.size ? `${what} · ${formatBytes(f.size)}` : what;
+    return f.size ? `${what} · ${formatSize(f.size)}` : what;
   }
-  if (f.value) return f.size && f.kind === 'thumbnail' ? `${f.value} · ${formatBytes(f.size)}` : f.value;
-  if (f.preview) return f.size ? `JPEG · ${formatBytes(f.size)}` : 'JPEG';
-  if (f.size) return t.field.binary(formatBytes(f.size));
+  if (f.value) return f.size && f.kind === 'thumbnail' ? `${f.value} · ${formatSize(f.size)}` : f.value;
+  if (f.preview) return f.size ? `JPEG · ${formatSize(f.size)}` : 'JPEG';
+  if (f.size) return t.field.binary(formatSize(f.size));
   return '—';
 }
 

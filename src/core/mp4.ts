@@ -923,6 +923,8 @@ export async function loadBmff(src: Source, format: Format): Promise<ParsedFile>
     c2pa,
     location,
     orientation: 1,
+    // An MP4 with only sound (M4A, a voice memo) is audio.
+    media: format === 'heic' || format === 'avif' ? 'image' : !video && !pict && tracks.some((t) => t.handler === 'soun') ? 'audio' : 'video',
     write,
     essence: () => [...essence, ...tracks.flatMap((t) => t.essence), ...top.filter((x) => x.type === 'mdat').map((x) => asciiBytes(`mdat ${x.start}-${x.end}`))],
   };

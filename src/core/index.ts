@@ -3,17 +3,20 @@
 import { ascii, bytesEqual, hasAscii } from './bytes';
 import { isAiSourceType, strongestSourceType } from './ai';
 import type { ParsedFile } from './format';
+import { loadAudio, looksLikeMpeg } from './audio';
 import { parseGif } from './gif';
 import { inspectOther, type Inspection } from './inspect';
 import { isHeifStill, parseHeif } from './heif';
 import { parseJpeg } from './jpeg';
 import { loadBmff } from './mp4';
+import { loadOffice } from './office';
 import { parsePng } from './png';
 import { materialize, type OutputPart, type Source } from './source';
 import { looksLikeSvg, parseSvg } from './svg';
 import { parseWebp } from './webp';
 import {
   CorruptFileError,
+  IncompleteFileError,
   REMOVABLE_KINDS,
   UnsupportedFormatError,
   type Analysis,
@@ -23,6 +26,7 @@ import {
   type Field,
   type Format,
   type Kind,
+  type Media,
   type NoteCode,
   type Plan,
   type PresetId,
@@ -74,6 +78,11 @@ export function detectFormat(b: Uint8Array): DetectedFormat {
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpeg';
   if (b.length >= 8 && b[0] === 0x89 && hasAscii(b, 'PNG', 1)) return 'png';
   if (b.length >= 12 && hasAscii(b, 'RIFF') && hasAscii(b, 'WEBP', 8)) return 'webp';
+  if (b.length >= 12 && hasAscii(b, 'RIFF') && hasAscii(b, 'WAVE', 8)) return 'wav';
+  if (hasAscii(b, 'fLaC')) return 'flac';
+  // An ID3 tag starts most MP3 files (and a few FLAC ones: see loadAudio). Without it, the first frame.
+  if (hasAscii(b, 'ID3') && b[3] >= 2 && b[3] <= 4) return 'mp3';
+  if (looksLikeMpeg(b)) return 'mp3';
   if (hasAscii(b, 'GIF8')) return 'gif';
   if ((b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a) || (b[0] === 0x4d && b[1] === 0x4d && b[3] === 0x2a)) return 'tiff';
   if (hasAscii(b, '%PDF')) return 'pdf';
@@ -87,8 +96,17 @@ export function detectFormat(b: Uint8Array): DetectedFormat {
 
 /** Formats read in parts, without loading the whole file. */
 export function isStreamed(f: DetectedFormat): boolean {
-  return f === 'mp4' || f === 'mov';
+  return f === 'mp4' || f === 'mov' || isAudio(f);
 }
+
+function isAudio(f: DetectedFormat): f is 'mp3' | 'flac' | 'wav' {
+  return f === 'mp3' || f === 'flac' || f === 'wav';
+}
+
+const MEDIA: Record<Format, Media> = {
+  jpeg: 'image', png: 'image', webp: 'image', gif: 'image', svg: 'image', heic: 'image', avif: 'image',
+  mp4: 'video', mov: 'video', mp3: 'audio', flac: 'audio', wav: 'audio', docx: 'document', xlsx: 'document', pptx: 'document',
+};
 
 /** Photos embedded in an SVG are parsed with the same code (raster formats only). */
 function parseEmbedded(b: Uint8Array): ParsedFile | undefined {
@@ -119,6 +137,9 @@ function parse(b: Uint8Array): ParsedFile {
       throw new StreamedFormatError(f);
     case 'mp4':
     case 'mov':
+    case 'mp3':
+    case 'flac':
+    case 'wav':
       throw new StreamedFormatError(f);
     default:
       throw new UnsupportedFormatError(f);
@@ -151,10 +172,26 @@ export interface AnalyzeOptions {
   keepBytes?: boolean;
 }
 
-/** Analyzes any supported file, reading videos in parts. */
+/**
+ * Analyzes any supported file, reading videos in parts. A file that was cut off before its image
+ * (see `Analysis.incomplete`) throws IncompleteFileError: it can only be inspected.
+ */
 export async function analyzeFile(src: Source, options: AnalyzeOptions = {}): Promise<Analysis> {
+  const a = await analyzeWhole(src, options);
+  if (a.incomplete) throw new IncompleteFileError();
+  return a;
+}
+
+async function analyzeWhole(src: Source, options: AnalyzeOptions): Promise<Analysis> {
   const head = await src.read(0, Math.min(src.size, HEAD));
   let f = detectFormat(head);
+  if (f === 'zip') {
+    // Word, Excel and PowerPoint files are ZIP archives: only their parts with metadata are read.
+    const office = await loadOffice(src, parseEmbedded, MAX_IMAGE_SIZE);
+    if (!office) throw new UnsupportedFormatError(f);
+    const keep = (options.keepBytes ?? true) && src.size <= MAX_IMAGE_SIZE;
+    return summarize(office, keep ? await src.read(0, src.size) : new Uint8Array(0), src.size);
+  }
   if (f === 'unknown' && src.size <= MAX_IMAGE_SIZE && src.size > HEAD) f = detectFormat(await src.read(0, src.size));
   const streamed = isStreamed(f) || ((f === 'heic' || f === 'avif') && src.size > MAX_IMAGE_SIZE);
   if (!streamed) {
@@ -166,8 +203,8 @@ export async function analyzeFile(src: Source, options: AnalyzeOptions = {}): Pr
       if (!(e instanceof StreamedFormatError)) throw e;
     }
   }
-  if (f !== 'mp4' && f !== 'mov' && f !== 'heic' && f !== 'avif') throw new UnsupportedFormatError(f);
-  const parsed = await loadBmff(src, f);
+  if (f !== 'mp4' && f !== 'mov' && f !== 'heic' && f !== 'avif' && !isAudio(f)) throw new UnsupportedFormatError(f);
+  const parsed = isAudio(f) ? await loadAudio(src, f) : await loadBmff(src, f);
   const keep = (options.keepBytes ?? true) && src.size <= MAX_IMAGE_SIZE;
   const bytes = keep ? await src.read(0, src.size) : new Uint8Array(0);
   return summarize(parsed, bytes, src.size);
@@ -190,19 +227,27 @@ function summarize(parsed: ParsedFile, bytes: Uint8Array, size: number): Analysi
   const manifests = parsed.c2pa?.summary.manifests ?? [];
   if (manifests.some((m) => m.hasSoftBinding || /adobe/i.test(m.signer ?? '') || /adobe/i.test(m.generator ?? ''))) warnings.add('durable-credentials');
   if (parsed.c2pa?.capture) warnings.add('camera-credentials');
-  if (fields.some((f) => f.kind === 'thumbnail') || parsed.c2pa?.personal.includes('thumbnail')) warnings.add('thumbnail-may-differ');
+  const media = parsed.media ?? MEDIA[parsed.format];
+  // A thumbnail can show the picture before it was edited; the cover of a song cannot.
+  if ((media === 'image' || media === 'video') && (fields.some((f) => f.kind === 'thumbnail') || parsed.c2pa?.personal.includes('thumbnail'))) warnings.add('thumbnail-may-differ');
   return {
     format: parsed.format,
+    media,
+    mime: parsed.mime,
+    ext: parsed.ext,
+    label: parsed.label,
     size,
     width: parsed.width,
     height: parsed.height,
     fields,
+    content: parsed.content,
     c2pa: parsed.c2pa?.summary,
     ai: { detected, tools: [...tools], labelValue, cameraCapture: !!parsed.c2pa?.capture },
     warnings: [...warnings],
     location: parsed.location,
     internal: parsed,
     bytes,
+    incomplete: parsed.incomplete,
   };
 }
 
@@ -262,6 +307,7 @@ export function plan(a: Analysis, options: CleanOptions): Plan {
 }
 
 export function clean(a: Analysis, options: CleanOptions): CleanResult {
+  if (a.incomplete) throw new IncompleteFileError();
   const p = plan(a, options);
   const removed = a.fields.filter((f) => p.decisions.get(f.id) === 'remove');
   const kept = a.fields.filter((f) => p.decisions.get(f.id) !== 'remove');
@@ -271,7 +317,7 @@ export function clean(a: Analysis, options: CleanOptions): CleanResult {
   if (p.c2paInvalidated) notes.add('c2pa-invalidated');
   const parsed = a.internal as ParsedFile;
   const out = parsed.write({ decisions: p.decisions, aiLabel: p.aiLabel, notes });
-  const aiLabel = notes.has('ai-label-skipped') ? undefined : p.aiLabel;
+  const aiLabel = notes.has('ai-label-skipped') || notes.has('ai-label-unsupported') ? undefined : p.aiLabel;
   if (aiLabel) notes.add('ai-label-written');
   if (out instanceof Uint8Array) {
     return { bytes: out, parts: [out], size: out.length, changed: !bytesEqual(out, a.bytes), removed, kept, notes: [...notes], aiLabel };

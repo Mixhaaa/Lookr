@@ -153,6 +153,12 @@ const TOOL_PATTERNS: Array<[RegExp, string]> = [
   [/image playground/i, 'Apple Image Playground'],
   [/\bsora\b/i, 'Sora'],
   [/\bveo\b/i, 'Google Veo'],
+  // Music and voices.
+  [/\bsuno\b/i, 'Suno'],
+  [/\budio\b/i, 'Udio'],
+  [/eleven\s?labs/i, 'ElevenLabs'],
+  [/stable audio/i, 'Stable Audio'],
+  [/musicgen|audiocraft/i, 'MusicGen'],
 ];
 
 /** Recognizes AI tools in a software / generator name. */

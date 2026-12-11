@@ -136,12 +136,20 @@ export function parsePng(b: Uint8Array): ParsedFile {
   let o = 8;
   let iend = false;
   let damaged = false;
-  while (o + 12 <= b.length) {
+  let cut: Chunk | undefined;
+  while (o + 8 <= b.length) {
     const len = u32be(b, o);
     const type = ascii(b, o + 4, o + 8);
     const end = o + 12 + len;
-    if (end > b.length || !/^[A-Za-z]{4}$/.test(type)) {
+    if (!/^[A-Za-z]{4}$/.test(type)) {
       damaged = true;
+      break;
+    }
+    if (end > b.length) {
+      // The file ends inside this chunk: what is left of it is still read (and shown).
+      cut = { type, start: o, end: b.length, data: b.subarray(o + 8, Math.min(b.length, o + 8 + len)), role: { r: 'keep' } };
+      chunks.push(cut);
+      o = b.length;
       break;
     }
     chunks.push({ type, start: o, end, data: b.subarray(o + 8, o + 8 + len), role: { r: 'keep' } });
@@ -152,7 +160,9 @@ export function parsePng(b: Uint8Array): ParsedFile {
     }
   }
   if (!chunks.length || chunks[0].type !== 'IHDR') throw new CorruptFileError('PNG without IHDR');
-  const tail = o < b.length ? b.subarray(o) : undefined;
+  // Fewer than 8 bytes after the last chunk, and no IEND: the start of a chunk the file ends inside.
+  const stub = !iend && !damaged && b.length - o < 8;
+  const tail = o < b.length && !stub ? b.subarray(o) : undefined;
 
   const fields: Field[] = [];
   const warnings: WarningCode[] = [];
@@ -164,7 +174,7 @@ export function parsePng(b: Uint8Array): ParsedFile {
   const width = u32be(ihdr, 0);
   const height = u32be(ihdr, 4);
 
-  chunks.forEach((c, i) => {
+  const describe = (c: Chunk, i: number) => {
     const t = c.type;
     if (t === 'iCCP') {
       const nul = c.data.indexOf(0);
@@ -274,7 +284,24 @@ export function parsePng(b: Uint8Array): ParsedFile {
     }
     fields.push({ id, kind: 'other', group: 'PNG', key: t, where: t, value: '', size: c.data.length, secrets: findSecrets(decodeText(c.data.subarray(0, 65536))) });
     c.role = { r: 'field', id };
+  };
+  chunks.forEach((c, i) => {
+    if (c !== cut) return describe(c, i);
+    // What is left of a cut chunk is read as far as it goes; if that says nothing, it is shown as is.
+    const before = fields.length;
+    try {
+      describe(c, i);
+    } catch {
+      /* shown below */
+    }
+    if (!IMAGE_CHUNKS.has(c.type) && !fields.slice(before).some((f) => f.kind !== 'technical')) {
+      fields.push({ id: `chunk${i}`, kind: 'other', group: 'PNG', key: c.type, where: c.type, value: '', size: c.data.length, secrets: findSecrets(decodeText(c.data.subarray(0, 65536))) });
+    }
   });
+  // Without image data there is no picture at all; a cut metadata chunk cannot be cleaned either.
+  const pixels = chunks.some((c) => c.type === 'IDAT' || c.type === 'fdAT');
+  const incomplete = !pixels || (!!cut && !IMAGE_CHUNKS.has(cut.type));
+  if ((cut || stub) && !incomplete) warnings.push('truncated');
 
   // NovelAI writes the prompt again as the "Description".
   const novelai = fields.find((f) => f.ai?.tool === 'NovelAI');
@@ -291,7 +318,7 @@ export function parsePng(b: Uint8Array): ParsedFile {
     fields.push({ id: 'trailer', kind: 'hidden', group: 'PNG', key: 'TrailingData', where: 'IEND', value: 'data', size: tail.length, secrets: findSecrets(decodeText(tail.subarray(0, 65536))) });
     warnings.push('hidden-data');
   }
-  if (damaged || !iend) warnings.push('damaged-metadata');
+  if (damaged) warnings.push('damaged-metadata');
 
   const hasXmp = chunks.some((c) => c.role.r === 'xmp');
   const hasRealExif = chunks.some((c) => c.role.r === 'exif' && !c.role.raw);
@@ -359,5 +386,6 @@ export function parsePng(b: Uint8Array): ParsedFile {
     orientation: exifParsed ? orientation(exifParsed) : 1,
     write,
     essence,
+    incomplete,
   };
 }

@@ -1759,6 +1759,260 @@ def make_examples():
             dst.write(src.read())
 
 
+def make_m4a():
+    """A voice memo: AAC in an MP4 with only sound (an M4A), with a title, an author and a place."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'voice.m4a')
+        ffmpeg('-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.3', '-c:a', 'aac', '-b:a', '32k', '-metadata', 'title=Nota de voz',
+               '-metadata', 'artist=Mar\u00eda L\u00f3pez', '-metadata', 'location=+40.4168-003.7038/',
+               '-metadata', 'creation_time=2026-05-01T10:20:30Z', '-movflags', '+faststart', out)
+        write('voice.m4a', open(out, 'rb').read())
+
+
+# ---------- Office documents as Word, Excel and PowerPoint write them ----------
+# Made with python-docx, openpyxl and python-pptx, then given what Office adds when people work on
+# a file: comments, tracked changes, the accounts behind them, the template's path, the folder it
+# was saved in, a photo that was deleted from the text but left in the file…
+
+OFFICE_DATE = (2026, 5, 1, 10, 20, 30)
+W = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+
+
+def office_package(data, steps):
+    """Applies (part, function) steps to an Office file, and writes it again with fixed dates."""
+    import zipfile
+    src = zipfile.ZipFile(io.BytesIO(data))
+    parts = {i.filename: src.read(i.filename) for i in src.infolist()}
+    for name, fn in steps:
+        old = parts.get(name)
+        new = fn(old.decode() if old is not None else None)
+        parts[name] = new.encode() if isinstance(new, str) else new
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+        for name, value in parts.items():
+            info = zipfile.ZipInfo(name, date_time=OFFICE_DATE)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, value)
+    return buf.getvalue()
+
+
+def with_rel(rid, type_, target, external=False):
+    mode = ' TargetMode="External"' if external else ''
+    empty = XML + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+    return lambda x: (x or empty).replace('</Relationships>', f'<Relationship Id="{rid}" Type="{type_}" Target="{target}"{mode}/></Relationships>')
+
+
+def with_override(part, ct):
+    return lambda x: x.replace('</Types>', f'<Override PartName="{part}" ContentType="{ct}"/></Types>')
+
+
+def with_default(ext, ct):
+    def fn(x):
+        if f'Extension="{ext}"' in x:
+            return x
+        i = x.index('>', x.index('<Types')) + 1
+        return x[:i] + f'<Default Extension="{ext}" ContentType="{ct}"/>' + x[i:]
+    return fn
+
+
+def replace(old, new, count=1):
+    def fn(x):
+        assert old in x, old
+        return x.replace(old, new, count)
+    return fn
+
+
+def regex(pattern, new):
+    import re
+    def fn(x):
+        y, n = re.subn(pattern, new, x)
+        assert n, pattern
+        return y
+    return fn
+
+
+def make_office_xlsx(path=None):
+    import datetime
+    import openpyxl
+    from openpyxl.comments import Comment
+    from openpyxl.drawing.image import Image as XlImage
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'Gastos'
+    ws.append(['Concepto', 'Importe'])
+    ws.append(['Tarta', 25])
+    ws.append(['Globos', 8])
+    ws['A4'] = 'Total'
+    ws['B4'] = '=SUM(B2:B3)'
+    # Excel starts a comment with its author's name, in bold.
+    ws['B2'].comment = Comment('María López:\nRevisar el precio', 'María López')
+    ws.add_image(XlImage(os.path.join(OUT, 'camera.jpg')), 'D2')
+    notes = wb.create_sheet('Notas')
+    notes['A1'] = 'Copia en C:\\Users\\maria\\Documents\\gastos.xlsx'
+    p = wb.properties
+    p.creator = 'María López'
+    p.lastModifiedBy = 'Juan Pérez'
+    p.title = 'Gastos de la fiesta'
+    p.created = datetime.datetime(2026, 5, 1, 8, 20, 30)
+    p.modified = datetime.datetime(2026, 5, 2, 7, 0, 0)
+    buf = io.BytesIO()
+    wb.save(buf)
+    person = '{5F1C2D3E-AAAA-BBBB-CCCC-1234567890AB}'
+    steps = [
+        ('xl/workbook.xml', regex(r'(<workbookPr\b[^>]*/>)', '<fileSharing userName="María López"/>\\1'
+                                  '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+                                  '<mc:Choice xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main" Requires="x15">'
+                                  '<x15ac:absPath xmlns:x15ac="http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac" '
+                                  'url="C:\\\\Users\\\\maria\\\\Documents\\\\Fiesta\\\\"/></mc:Choice></mc:AlternateContent>')),
+        ('xl/persons/person.xml', lambda _: XML + '<personList xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments" '
+                                  'xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                                  f'<person displayName="María López" id="{person}" userId="maria.lopez@empresa.invalid" providerId="AD"/></personList>'),
+        ('xl/_rels/workbook.xml.rels', with_rel('rIdP1', 'http://schemas.microsoft.com/office/2017/10/relationships/person', 'persons/person.xml')),
+        ('xl/threadedComments/threadedComment1.xml', lambda _: XML + '<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments" '
+                                  'xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                                  f'<threadedComment ref="A3" dT="2026-05-01T10:35:12.40" personId="{person}" id="{{0A1B2C3D-0000-1111-2222-333344445555}}">'
+                                  '<text>¿Globos de colores?</text></threadedComment></ThreadedComments>'),
+        ('xl/worksheets/_rels/sheet1.xml.rels', with_rel('rIdT1', 'http://schemas.microsoft.com/office/2017/10/relationships/threadedComment', '../threadedComments/threadedComment1.xml')),
+        ('docProps/custom.xml', lambda _: XML + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" '
+                                'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+                                '<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="MSIP_Label_0f1e2d3c_Enabled"><vt:lpwstr>true</vt:lpwstr></property>'
+                                '<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="MSIP_Label_0f1e2d3c_Owner"><vt:lpwstr>maria.lopez@empresa.invalid</vt:lpwstr></property>'
+                                '</Properties>'),
+        ('_rels/.rels', with_rel('rIdC1', W + 'custom-properties', 'docProps/custom.xml')),
+        ('[Content_Types].xml', with_override('/xl/persons/person.xml', 'application/vnd.ms-excel.person+xml')),
+        ('[Content_Types].xml', with_override('/xl/threadedComments/threadedComment1.xml', 'application/vnd.ms-excel.threadedcomments+xml')),
+        ('[Content_Types].xml', with_override('/docProps/custom.xml', 'application/vnd.openxmlformats-officedocument.custom-properties+xml')),
+    ]
+    data = office_package(buf.getvalue(), steps)
+    if path:
+        return data
+    write_other('accounts.xlsx', data)
+
+
+def make_office_docx():
+    import datetime
+    import docx
+    from docx.shared import Inches
+    d = docx.Document()
+    cp = d.core_properties
+    cp.author = 'María López'
+    cp.last_modified_by = 'Juan Pérez'
+    cp.title = 'Carta para Lucía'
+    cp.subject = 'Cumpleaños'
+    cp.keywords = 'familia, fiesta'
+    cp.comments = 'Borrador'
+    cp.category = 'Personal'
+    cp.revision = 7
+    cp.created = datetime.datetime(2026, 5, 1, 8, 20, 30)
+    cp.modified = datetime.datetime(2026, 5, 2, 7, 0, 0)
+    cp.last_printed = datetime.datetime(2026, 5, 2, 9, 0, 0)
+    d.add_heading('Cumpleaños de Lucía', 1)
+    p = d.add_paragraph('La fiesta es el sábado a las cinco. ')
+    run = p.add_run('Trae la tarta.')
+    d.add_comment([run], text='¿Seguro que el sábado?', author='María López', initials='ML')
+    d.add_picture(os.path.join(OUT, 'camera.jpg'), width=Inches(3))
+    d.add_paragraph('Gracias por venir.')
+    buf = io.BytesIO()
+    d.save(buf)
+    camera = open(os.path.join(OUT, 'camera.jpg'), 'rb').read()
+    w16du = 'http://schemas.microsoft.com/office/word/2023/wordml/word16du'
+    steps = [
+        # A change tracked by Juan, and one he deleted.
+        ('word/document.xml', replace('<w:r><w:t>Trae la tarta.</w:t></w:r>',
+                                      '<w:ins w:id="90" w:author="Juan Pérez" w:date="2026-05-02T09:00:00Z" w16du:dateUtc="2026-05-02T09:00:00Z">'
+                                      '<w:r><w:t>Trae la tarta.</w:t></w:r></w:ins>'
+                                      '<w:del w:id="91" w:author="Juan Pérez" w:date="2026-05-02T09:05:00Z"><w:r><w:delText> Viene el payaso.</w:delText></w:r></w:del>')),
+        ('word/document.xml', replace('<w:document ', f'<w:document xmlns:w16du="{w16du}" ')),
+        ('word/document.xml', regex(r'mc:Ignorable="([^"]*)"', 'mc:Ignorable="\\1 w16du"')),
+        ('word/comments.xml', regex(r'w:date="[^"]*"', 'w:date="2026-05-01T10:30:00Z"')),
+        ('word/people.xml', lambda _: XML + '<w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">'
+                            '<w15:person w15:author="María López"><w15:presenceInfo w15:providerId="AD" '
+                            'w15:userId="S::maria.lopez@empresa.invalid::5f1c2d3e-aaaa-bbbb-cccc-1234567890ab"/></w15:person>'
+                            '<w15:person w15:author="Juan Pérez"><w15:presenceInfo w15:providerId="None" w15:userId="Juan Pérez"/></w15:person>'
+                            '</w15:people>'),
+        ('word/commentsExtensible.xml', lambda _: XML + '<w16cex:commentsExtensible xmlns:w16cex="http://schemas.microsoft.com/office/word/2018/wordml/cex">'
+                                        '<w16cex:commentExtensible w16cex:durableId="6A1B2C3D" w16cex:dateUtc="2026-05-01T08:30:00Z"/></w16cex:commentsExtensible>'),
+        ('word/_rels/document.xml.rels', with_rel('rIdPeople', 'http://schemas.microsoft.com/office/2011/relationships/people', 'people.xml')),
+        ('word/_rels/document.xml.rels', with_rel('rIdCex', 'http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible', 'commentsExtensible.xml')),
+        # The workbook of a chart, and a photo taken out of the text but left in the file.
+        ('word/embeddings/Hoja_de_calculo.xlsx', lambda _: make_office_xlsx(path=True)),
+        ('word/_rels/document.xml.rels', with_rel('rIdPkg', W + 'package', 'embeddings/Hoja_de_calculo.xlsx')),
+        ('word/media/borrada.jpeg', lambda _: camera),
+        # The template, in the author's own folder.
+        ('word/settings.xml', replace('<w:defaultTabStop', '<w:attachedTemplate r:id="rIdTpl"/><w:defaultTabStop')),
+        ('word/_rels/settings.xml.rels', with_rel('rIdTpl', W + 'attachedTemplate', 'file:///C:\\Users\\maria\\AppData\\Roaming\\Microsoft\\Templates\\Carta.dotm', external=True)),
+        ('docProps/app.xml', replace('<Company/>', '<Company>Fotos María SL</Company>')),
+        ('docProps/app.xml', replace('<Manager/>', '<Manager>Ana Ruiz</Manager>')),
+        ('docProps/app.xml', replace('<TotalTime>0</TotalTime>', '<TotalTime>42</TotalTime>')),
+        ('docProps/custom.xml', lambda _: XML + '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" '
+                                'xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">'
+                                '<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Cliente"><vt:lpwstr>Lucía Gómez</vt:lpwstr></property></Properties>'),
+        ('_rels/.rels', with_rel('rIdCustom', W + 'custom-properties', 'docProps/custom.xml')),
+        ('[Content_Types].xml', with_override('/word/people.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml')),
+        ('[Content_Types].xml', with_override('/word/commentsExtensible.xml', 'application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml')),
+        ('[Content_Types].xml', with_override('/docProps/custom.xml', 'application/vnd.openxmlformats-officedocument.custom-properties+xml')),
+        ('[Content_Types].xml', with_default('xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')),
+    ]
+    write_other('letter.docx', office_package(buf.getvalue(), steps))
+
+
+def make_office_pptx():
+    import datetime
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    s = prs.slides.add_slide(prs.slide_layouts[1])
+    s.shapes.title.text = 'Fiesta de Lucía'
+    s.placeholders[1].text = 'Sábado a las cinco'
+    s.shapes.add_picture(os.path.join(OUT, 'camera.jpg'), Inches(5.5), Inches(3.5), width=Inches(3))
+    cp = prs.core_properties
+    cp.author = 'María López'
+    cp.last_modified_by = 'Juan Pérez'
+    cp.title = 'Fiesta'
+    cp.revision = 3
+    cp.created = datetime.datetime(2026, 5, 1, 8, 20, 30)
+    cp.modified = datetime.datetime(2026, 5, 2, 7, 0, 0)
+    buf = io.BytesIO()
+    prs.save(buf)
+    author = '{2B3C4D5E-1111-2222-3333-444455556666}'
+    p188 = 'http://schemas.microsoft.com/office/powerpoint/2018/8/main'
+    steps = [
+        ('ppt/commentAuthors.xml', lambda _: XML + '<p:cmAuthorLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                                   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+                                   'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+                                   '<p:cmAuthor id="1" name="María López" initials="ML" lastIdx="1" clrIdx="0"><p:extLst>'
+                                   '<p:ext uri="{19B8F6BF-5375-455C-9EA6-DF929625EA0E}"><p15:presenceInfo xmlns:p15="http://schemas.microsoft.com/office/powerpoint/2012/main" '
+                                   'userId="maria.lopez@empresa.invalid" providerId="AD"/></p:ext></p:extLst></p:cmAuthor></p:cmAuthorLst>'),
+        ('ppt/comments/comment1.xml', lambda _: XML + '<p:cmLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                                      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+                                      'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
+                                      '<p:cm authorId="1" dt="2026-05-01T10:40:00.000" idx="1"><p:pos x="10" y="10"/><p:text>Cambiar la foto</p:text></p:cm></p:cmLst>'),
+        ('ppt/authors.xml', lambda _: XML + f'<p188:authorLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                            f'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p188="{p188}">'
+                            f'<p188:author id="{author}" name="Juan Pérez" initials="JP" userId="S::juan.perez@empresa.invalid::77aa" providerId="AD"/></p188:authorLst>'),
+        ('ppt/comments/modernComment_100_1.xml', lambda _: XML + f'<p188:cmLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                                                 f'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p188="{p188}">'
+                                                 f'<p188:cm id="{{3C4D5E6F-1111-2222-3333-444455556666}}" authorId="{author}" created="2026-05-02T08:15:00.000">'
+                                                 '<p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="es-ES"/><a:t>Mejor a las seis</a:t></a:r></a:p></p188:txBody>'
+                                                 '</p188:cm></p188:cmLst>'),
+        ('ppt/_rels/presentation.xml.rels', with_rel('rIdCA', W + 'commentAuthors', 'commentAuthors.xml')),
+        ('ppt/_rels/presentation.xml.rels', with_rel('rIdAu', 'http://schemas.microsoft.com/office/2018/10/relationships/authors', 'authors.xml')),
+        ('ppt/slides/_rels/slide1.xml.rels', with_rel('rIdCm', W + 'comments', '../comments/comment1.xml')),
+        ('ppt/slides/_rels/slide1.xml.rels', with_rel('rIdMc', 'http://schemas.microsoft.com/office/2018/10/relationships/comments', '../comments/modernComment_100_1.xml')),
+        ('[Content_Types].xml', with_override('/ppt/commentAuthors.xml', 'application/vnd.openxmlformats-officedocument.presentationml.commentAuthors+xml')),
+        ('[Content_Types].xml', with_override('/ppt/comments/comment1.xml', 'application/vnd.openxmlformats-officedocument.presentationml.comments+xml')),
+        ('[Content_Types].xml', with_override('/ppt/authors.xml', 'application/vnd.ms-powerpoint.authors+xml')),
+        ('[Content_Types].xml', with_override('/ppt/comments/modernComment_100_1.xml', 'application/vnd.ms-powerpoint.comments+xml')),
+    ]
+    write_other('slides.pptx', office_package(buf.getvalue(), steps))
+
+
+def make_office_documents():
+    make_office_docx()
+    make_office_xlsx()
+    make_office_pptx()
+
+
 def make_other_files():
     write_other('document.pdf', make_pdf())
     # The app's PDF example: the same document without the script.
@@ -1766,6 +2020,7 @@ def make_other_files():
         f.write(make_pdf(javascript=False))
     make_docx()
     make_xlsm()
+    make_office_documents()
     make_odt()
     make_archive_zip()
     make_mp3()
@@ -1798,6 +2053,7 @@ def main():
     make_mp4()
     make_ai_prompt_mp4()
     make_mov()
+    make_m4a()
     make_other_files()
     make_examples()
 

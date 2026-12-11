@@ -34,7 +34,7 @@ const ID3_KIND: Array<[RegExp, Kind]> = [
   [/^(TLEN|TFLT|TBPM|TKEY|TMED|TDLY|RVA2|RVAD|EQU2|MLLT|SEEK|ASPI|ETCO)$/, 'technical'],
 ];
 
-function id3Kind(id: string): Kind {
+export function id3Kind(id: string): Kind {
   for (const [re, k] of ID3_KIND) if (re.test(id)) return k;
   return 'other';
 }
@@ -78,83 +78,118 @@ function splitTerm(b: Uint8Array, enc: number): [Uint8Array, Uint8Array] {
   return i < 0 ? [b, b.subarray(b.length)] : [b.subarray(0, i), b.subarray(i + 1)];
 }
 
-/** Parses an ID3v2 tag (the bytes start with `ID3`). */
-export function parseId3v2(b: Uint8Array): Tag[] {
-  const tags: Tag[] = [];
-  if (b.length < 10 || ascii(b, 0, 3) !== 'ID3') return tags;
+/** One frame of an ID3v2 tag: where it is in the tag (header included) and what it says. */
+export interface Id3Frame {
+  id: string;
+  start: number;
+  end: number;
+  /** Absent for frames that say nothing readable (empty, compressed or encrypted). */
+  tag?: Tag;
+}
+
+export interface Id3Walk {
+  version: number;
+  /** Whole size of the tag, header (and footer) included. */
+  size: number;
+  frames: Id3Frame[];
+  /**
+   * Frames can be removed one by one: a v2.3 or v2.4 tag without whole-tag unsynchronisation or
+   * an extended header. Otherwise the tag is kept or removed as a whole.
+   */
+  perFrame: boolean;
+}
+
+/** Reads the frames of an ID3v2 tag (the bytes start with `ID3`). */
+export function walkId3v2(b: Uint8Array): Id3Walk | undefined {
+  if (b.length < 10 || ascii(b, 0, 3) !== 'ID3') return undefined;
   const ver = b[3];
   const where = `ID3v2.${ver}`;
   const flags = b[5];
-  let body = b.subarray(10, 10 + syncsafe(b, 6));
-  if (flags & 0x80 && ver < 4) body = unsync(body);
+  const tagSize = syncsafe(b, 6);
+  const size = 10 + tagSize + (ver === 4 && flags & 0x10 ? 10 : 0);
+  const unsynced = !!(flags & 0x80) && ver < 4;
+  const extended = !!(flags & 0x40);
+  let body = b.subarray(10, 10 + tagSize);
+  if (unsynced) body = unsync(body);
   let p = 0;
-  if (flags & 0x40) p = ver === 3 ? 4 + u32be(body, 0) : ver === 4 ? syncsafe(body, 0) : 0;
+  if (extended) p = ver === 3 ? 4 + u32be(body, 0) : ver === 4 ? syncsafe(body, 0) : 0;
   const hdr = ver === 2 ? 6 : 10;
-  while (p + hdr <= body.length && tags.length < 2000) {
+  const frames: Id3Frame[] = [];
+  while (p + hdr <= body.length && frames.length < 2000) {
     const rawId = ascii(body, p, p + (ver === 2 ? 3 : 4));
     if (!/^[A-Z0-9]{3,4}$/.test(rawId)) break;
-    let size = ver === 2 ? (body[p + 3] << 16) | (body[p + 4] << 8) | body[p + 5] : ver === 4 ? syncsafe(body, p + 4) : u32be(body, p + 4);
+    let fsize = ver === 2 ? (body[p + 3] << 16) | (body[p + 4] << 8) | body[p + 5] : ver === 4 ? syncsafe(body, p + 4) : u32be(body, p + 4);
     // Some writers put plain sizes in v2.4 tags: use them when the syncsafe one leads nowhere.
-    if (ver === 4 && size > 127) {
+    if (ver === 4 && fsize > 127) {
       const plain = u32be(body, p + 4);
       const next = (n: number) => /^([A-Z0-9]{4}|\0\0\0\0)$/.test(ascii(body, p + hdr + n, p + hdr + n + 4)) || p + hdr + n === body.length;
-      if (!next(size) && next(plain)) size = plain;
+      if (!next(fsize) && next(plain)) fsize = plain;
     }
-    let data = body.subarray(p + hdr, p + hdr + size);
-    p += hdr + size;
+    const start = p;
+    let data = body.subarray(p + hdr, p + hdr + fsize);
+    p += hdr + fsize;
     const id = ver === 2 ? ID3_V22[rawId] ?? rawId : rawId;
+    const frame: Id3Frame = { id, start: 10 + start, end: 10 + Math.min(p, body.length) };
+    frames.push(frame);
     if (ver === 4) {
-      const ff = body[p - size - 1];
+      const ff = body[start + 9];
+      if (ff & 0x0c) continue; // compressed or encrypted frame
       if (ff & 0x02) data = unsync(data);
       if (ff & 0x01) data = data.subarray(4);
-      if (ff & 0x0c) continue; // compressed or encrypted frame
-    } else if (ver === 3) {
-      const ff = body[p - size - 1];
-      if (ff & 0xc0) continue;
-    }
-    if (!data.length) continue;
-    const kind = id3Kind(id);
-    const enc = data[0];
-    if (id === 'TXXX' || id === 'WXXX') {
-      const [desc, rest] = splitTerm(data.subarray(1), enc);
-      const value = id === 'WXXX' ? decodeLatin1(rest).replace(/\0+$/, '') : id3Text(rest, enc);
-      tags.push({ key: `${id}:${id3Text(desc, enc)}`, value, kind, where });
-    } else if (id[0] === 'T') {
-      tags.push({ key: id, value: id3Text(data.subarray(1), enc).split('\0').filter(Boolean).join(' / '), kind, where });
-    } else if (id === 'COMM' || id === 'USLT') {
-      const [desc, text] = splitTerm(data.subarray(4), enc);
-      const d = id3Text(desc, enc);
-      tags.push({ key: d ? `${id}:${d}` : id, value: id3Text(text, enc), kind, where });
-    } else if (id === 'APIC') {
-      let rest = data.subarray(1);
-      let mime: string;
-      if (ver === 2) {
-        mime = { JPG: 'image/jpeg', PNG: 'image/png' }[ascii(rest, 0, 3).toUpperCase()] ?? 'image/jpeg';
-        rest = rest.subarray(3);
-      } else {
-        const [m, r] = splitTerm(rest, 0);
-        mime = decodeLatin1(m) || 'image/jpeg';
-        rest = r;
-      }
-      const [desc, pic] = splitTerm(rest.subarray(1), enc);
-      tags.push({ key: id, value: id3Text(desc, enc), kind, where, picture: { mime: mime.includes('/') ? mime : `image/${mime}`, bytes: pic } });
-    } else if (id === 'PRIV' || id === 'UFID' || id === 'POPM') {
-      const [owner, rest] = splitTerm(data, 0);
-      const printable = [...rest].every((c) => c >= 0x20 && c < 0x7f);
-      const value = id === 'POPM' ? decodeLatin1(owner) : `${decodeLatin1(owner)}${rest.length ? (printable ? `: ${decodeLatin1(rest)}` : ` (${rest.length} B)`) : ''}`;
-      tags.push({ key: id, value, kind, where });
-    } else if (id === 'GEOB') {
-      const [, r1] = splitTerm(data.subarray(1), 0);
-      const [file, r2] = splitTerm(r1, enc);
-      const [desc, obj] = splitTerm(r2, enc);
-      tags.push({ key: id, value: [id3Text(file, enc), id3Text(desc, enc), `${obj.length} B`].filter(Boolean).join(' · '), kind, where });
-    } else if (id[0] === 'W') {
-      tags.push({ key: id, value: decodeLatin1(data).replace(/\0+$/, ''), kind, where });
-    } else if (kind !== 'technical') {
-      tags.push({ key: id, value: `${data.length} B`, kind, where });
-    }
+    } else if (ver === 3 && body[start + 9] & 0xc0) continue;
+    if (data.length) frame.tag = describeFrame(id, data, ver, where);
   }
-  return tags.filter((t) => t.value || t.picture);
+  return { version: ver, size, frames, perFrame: !unsynced && !extended && ver >= 3 };
+}
+
+function describeFrame(id: string, data: Uint8Array, ver: number, where: string): Tag | undefined {
+  const kind = id3Kind(id);
+  const enc = data[0];
+  let tag: Tag | undefined;
+  if (id === 'TXXX' || id === 'WXXX') {
+    const [desc, rest] = splitTerm(data.subarray(1), enc);
+    const value = id === 'WXXX' ? decodeLatin1(rest).replace(/\0+$/, '') : id3Text(rest, enc);
+    tag = { key: `${id}:${id3Text(desc, enc)}`, value, kind, where };
+  } else if (id[0] === 'T') {
+    tag = { key: id, value: id3Text(data.subarray(1), enc).split('\0').filter(Boolean).join(' / '), kind, where };
+  } else if (id === 'COMM' || id === 'USLT') {
+    const [desc, text] = splitTerm(data.subarray(4), enc);
+    const d = id3Text(desc, enc);
+    tag = { key: d ? `${id}:${d}` : id, value: id3Text(text, enc), kind, where };
+  } else if (id === 'APIC') {
+    let rest = data.subarray(1);
+    let mime: string;
+    if (ver === 2) {
+      mime = { JPG: 'image/jpeg', PNG: 'image/png' }[ascii(rest, 0, 3).toUpperCase()] ?? 'image/jpeg';
+      rest = rest.subarray(3);
+    } else {
+      const [m, r] = splitTerm(rest, 0);
+      mime = decodeLatin1(m) || 'image/jpeg';
+      rest = r;
+    }
+    const [desc, pic] = splitTerm(rest.subarray(1), enc);
+    tag = { key: id, value: id3Text(desc, enc), kind, where, picture: { mime: mime.includes('/') ? mime : `image/${mime}`, bytes: pic } };
+  } else if (id === 'PRIV' || id === 'UFID' || id === 'POPM') {
+    const [owner, rest] = splitTerm(data, 0);
+    const printable = [...rest].every((c) => c >= 0x20 && c < 0x7f);
+    const value = id === 'POPM' ? decodeLatin1(owner) : `${decodeLatin1(owner)}${rest.length ? (printable ? `: ${decodeLatin1(rest)}` : ` (${rest.length} B)`) : ''}`;
+    tag = { key: id, value, kind, where };
+  } else if (id === 'GEOB') {
+    const [, r1] = splitTerm(data.subarray(1), 0);
+    const [file, r2] = splitTerm(r1, enc);
+    const [desc, obj] = splitTerm(r2, enc);
+    tag = { key: id, value: [id3Text(file, enc), id3Text(desc, enc), `${obj.length} B`].filter(Boolean).join(' · '), kind, where };
+  } else if (id[0] === 'W') {
+    tag = { key: id, value: decodeLatin1(data).replace(/\0+$/, ''), kind, where };
+  } else if (kind !== 'technical') {
+    tag = { key: id, value: `${data.length} B`, kind, where };
+  }
+  return tag && (tag.value || tag.picture) ? tag : undefined;
+}
+
+/** Parses an ID3v2 tag (the bytes start with `ID3`). */
+export function parseId3v2(b: Uint8Array): Tag[] {
+  return (walkId3v2(b)?.frames ?? []).flatMap((f) => (f.tag ? [f.tag] : []));
 }
 
 export function parseId3v1(b: Uint8Array): Tag[] {
@@ -183,14 +218,14 @@ const VORBIS_KIND: Array<[RegExp, Kind]> = [
   [/^(REPLAYGAIN_.*|R128_.*|BPM|DURATION|WAVEFORMATEXTENSIBLE_CHANNEL_MASK)$/, 'technical'],
 ];
 
-function vorbisKind(key: string): Kind {
+export function vorbisKind(key: string): Kind {
   const k = key.toUpperCase();
   for (const [re, kind] of VORBIS_KIND) if (re.test(k)) return kind;
   return 'other';
 }
 
 /** A FLAC PICTURE block (also used, base64-encoded, in Ogg comments). */
-function flacPicture(b: Uint8Array): Tag['picture'] | undefined {
+export function flacPicture(b: Uint8Array): Tag['picture'] | undefined {
   if (b.length < 32) return undefined;
   let p = 4;
   const mimeLen = u32be(b, p);
@@ -201,7 +236,7 @@ function flacPicture(b: Uint8Array): Tag['picture'] | undefined {
   return { mime, bytes: b.subarray(p + 4, p + 4 + len) };
 }
 
-function base64(s: string): Uint8Array | undefined {
+export function base64(s: string): Uint8Array | undefined {
   try {
     const bin = atob(s.replace(/\s+/g, ''));
     const out = new Uint8Array(bin.length);
@@ -305,7 +340,7 @@ export async function readOggTags(src: Source): Promise<Tag[]> {
 
 // ---------- RIFF (WAV, AVI) and AIFF ----------
 
-const INFO: Record<string, [string, Kind]> = {
+export const INFO: Record<string, [string, Kind]> = {
   INAM: ['Title', 'description'], IART: ['Artist', 'author'], ICMT: ['Comment', 'description'], ICRD: ['DateCreated', 'dates'],
   ISFT: ['Software', 'software'], ICOP: ['Copyright', 'author'], IENG: ['Engineer', 'author'], ITCH: ['Technician', 'author'],
   IKEY: ['Keywords', 'description'], ISBJ: ['Subject', 'description'], IPRD: ['Product', 'description'], IGNR: ['Genre', 'description'],
@@ -315,7 +350,7 @@ const INFO: Record<string, [string, Kind]> = {
   IWRI: ['WrittenBy', 'author'], ICNM: ['Cinematographer', 'author'], IEDT: ['EditedBy', 'author'], ISMP: ['SMPTE', 'technical'],
 };
 
-function zText(b: Uint8Array): string {
+export function zText(b: Uint8Array): string {
   const end = b.indexOf(0);
   const s = b.subarray(0, end < 0 ? b.length : end);
   return (/[\x80-\xff]/.test(decodeLatin1(s)) && isUtf8(s) ? new TextDecoder().decode(s) : decodeLatin1(s)).trim();
@@ -330,7 +365,7 @@ function isUtf8(b: Uint8Array): boolean {
   }
 }
 
-function parseInfoList(b: Uint8Array, where: string): Tag[] {
+export function parseInfoList(b: Uint8Array, where: string): Tag[] {
   const tags: Tag[] = [];
   for (let p = 4; p + 8 <= b.length; ) {
     const id = ascii(b, p, p + 4);
@@ -356,7 +391,7 @@ function parseBext(b: Uint8Array): Tag[] {
   return tags.filter((t) => t.value);
 }
 
-function parseIxml(b: Uint8Array): Tag[] {
+export function parseIxml(b: Uint8Array): Tag[] {
   const text = new TextDecoder().decode(b);
   const tags: Tag[] = [];
   const kinds: Record<string, Kind> = {

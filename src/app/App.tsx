@@ -12,7 +12,7 @@ import { checkOutput, cleanItem, currentOutput, loadFile, newItem, releaseItem, 
 import { Home } from './Home';
 import { IconCode, IconDownload, IconShare, IconX, Logo } from './icons';
 import { takeSharedFiles } from './inbox';
-import { isVideo, outputName } from './names';
+import { outputName } from './names';
 import { loadPref, savePref } from './prefs';
 import { PresetPicker } from './PresetPicker';
 import { LangSwitch, ThemeSwitch } from './Settings';
@@ -23,6 +23,12 @@ import { zipBlobs } from './zip';
 const REPO_URL: string | undefined = import.meta.env.VITE_REPO_URL || undefined;
 
 type How = 'download' | 'share';
+
+/** A message at the bottom of the screen: an error, or a list that was emptied (with Undo). */
+interface Notice {
+  text: string;
+  undo?: boolean;
+}
 
 const PRESET_IDS: PresetId[] = ['privacy', 'location', 'prompt', 'everything', 'custom'];
 const isPreset = (v: unknown): v is PresetId => typeof v === 'string' && (PRESET_IDS as string[]).includes(v);
@@ -42,9 +48,13 @@ export function App() {
   const [neutral, setNeutralState] = useState<boolean>(() => loadPref('neutral-names', false, isBool));
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string>();
+  const [notice, setNotice] = useState<Notice>();
+  // What screen readers are told (results, a list that was emptied): a live region that is always on the page.
+  const [announcement, setAnnouncement] = useState('');
   const filesRef = useRef(files);
   filesRef.current = files;
+  // The files of a list that was just emptied, until it can no longer be undone.
+  const cleared = useRef<FileItem[] | undefined>(undefined);
   // On a phone the share sheet (Save Image, WhatsApp…) is the main way to keep a file; on a computer, downloading.
   const share = useMemo(prefersShare, []);
 
@@ -68,10 +78,22 @@ export function App() {
     setThemeState(p);
   };
 
-  const say = useCallback((text: string) => setNotice(text), []);
+  const say = useCallback((text: string) => setNotice({ text }), []);
+  const announce = useCallback((text: string) => setAnnouncement((prev) => (prev === text ? `${text}\u00a0` : text)), []);
+  const forgetCleared = () => {
+    for (const f of cleared.current ?? []) releaseItem(f);
+    cleared.current = undefined;
+  };
+  const closeNotice = () => {
+    if (notice?.undo) forgetCleared();
+    setNotice(undefined);
+  };
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(undefined), 8000);
+    const timer = setTimeout(() => {
+      if (notice.undo) forgetCleared();
+      setNotice(undefined);
+    }, notice.undo ? 10000 : 8000);
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -85,7 +107,9 @@ export function App() {
       const loaded = await loadFile(item);
       setFiles((cur) => {
         if (!cur.some((f) => f.id === item.id)) {
-          releaseItem(loaded);
+          // Removed while it was read; if the list was emptied, emptying it can still be undone.
+          if (cleared.current?.some((f) => f.id === item.id)) cleared.current = cleared.current.map((f) => (f.id === item.id ? loaded : f));
+          else releaseItem(loaded);
           return cur;
         }
         return cur.map((f) => (f.id === item.id ? loaded : f));
@@ -160,16 +184,28 @@ export function App() {
     heading.current?.focus({ preventScroll: true });
   }, [hasFiles]);
 
-  // Neutral names are numbered per kind: foto-1.jpg, foto-2.jpg, video-1.mp4…
+  // Neutral names are numbered per kind: foto-1.jpg, foto-2.jpg, video-1.mp4, audio-1.mp3…
   const numbers = useMemo(() => {
     const n = new Map<string, number>();
-    let images = 0;
-    let videos = 0;
-    for (const f of files) if (f.analysis) n.set(f.id, isVideo(f.analysis.format) ? ++videos : ++images);
+    const count = new Map<string, number>();
+    for (const f of files) {
+      if (!f.analysis) continue;
+      const next = (count.get(f.analysis.media) ?? 0) + 1;
+      count.set(f.analysis.media, next);
+      n.set(f.id, next);
+    }
     return n;
   }, [files]);
 
-  const nameFor = (item: FileItem, out: Output) => outputName(item.name, item.analysis!.format, numbers.get(item.id) ?? 1, neutral, out.result.changed);
+  const nameFor = (item: FileItem, out: Output) => outputName(item.name, item.analysis!, numbers.get(item.id) ?? 1, neutral, out.result.changed);
+
+  /** What a screen reader hears once a clean copy has been checked. */
+  const announceOutput = (item: FileItem, out: Output) => {
+    const name = nameFor(item, out);
+    if (!out.result.changed) return announce(t.result.announceNothing(name));
+    const left = (out.after?.fields ?? out.result.kept).filter((f) => f.kind !== 'technical').length;
+    announce(t.result.announce(name, left));
+  };
 
   /** The clean copy for the current options, made now if needed. Synchronous: the share sheet must open in the same click. */
   const outputFor = (item: FileItem): Output => {
@@ -177,7 +213,12 @@ export function App() {
     if (existing) return existing;
     const out = cleanItem(item, options);
     update(item.id, (f) => ({ ...f, output: out }));
-    if (out.checking) void checkOutput(item, out).then((done) => update(item.id, (f) => (f.output === out ? { ...f, output: done } : f)));
+    if (out.checking) {
+      void checkOutput(item, out).then((done) => {
+        update(item.id, (f) => (f.output === out ? { ...f, output: done } : f));
+        announceOutput(item, done);
+      });
+    } else announceOutput(item, out);
     return out;
   };
 
@@ -226,11 +267,24 @@ export function App() {
       return list.filter((x) => x.id !== id);
     });
 
-  const clearAll = () =>
-    setFiles((list) => {
-      for (const f of list) releaseItem(f);
-      return [];
-    });
+  // Emptying the list can be undone for a few seconds (the files are only forgotten after that).
+  const clearAll = () => {
+    const list = filesRef.current;
+    if (!list.length) return;
+    forgetCleared();
+    cleared.current = list;
+    setFiles([]);
+    const text = t.batch.cleared(list.length);
+    setNotice({ text, undo: true });
+    announce(text);
+  };
+
+  const undoClear = () => {
+    const list = cleared.current;
+    cleared.current = undefined;
+    setNotice(undefined);
+    if (list) setFiles((cur) => [...list, ...cur]);
+  };
 
   const loadExample = (ex: Example) => {
     exampleFile(ex)
@@ -346,13 +400,21 @@ export function App() {
           </>
         )}
         {notice && (
-          <div class="notice" role="alert">
-            <span>{notice}</span>
-            <button type="button" class="icon-btn" aria-label={t.app.close} onClick={() => setNotice(undefined)}>
+          <div class="notice" role={notice.undo ? undefined : 'alert'}>
+            <span>{notice.text}</span>
+            {notice.undo && (
+              <button type="button" class="btn ghost small" onClick={undoClear}>
+                {t.batch.undo}
+              </button>
+            )}
+            <button type="button" class="icon-btn" aria-label={t.app.close} onClick={closeNotice}>
               <IconX size={16} />
             </button>
           </div>
         )}
+        <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
       </main>
 
       <footer class="foot">

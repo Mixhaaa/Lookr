@@ -1,7 +1,10 @@
 // Shared types for the analysis and cleaning engine.
 
 /** Formats Lookr can clean. Any other file can still be inspected (see `inspectOther`). */
-export type Format = 'jpeg' | 'png' | 'webp' | 'gif' | 'svg' | 'heic' | 'avif' | 'mp4' | 'mov';
+export type Format = 'jpeg' | 'png' | 'webp' | 'gif' | 'svg' | 'heic' | 'avif' | 'mp4' | 'mov' | 'mp3' | 'flac' | 'wav' | 'docx' | 'xlsx' | 'pptx';
+
+/** What a file holds, for the words used about it: a picture, a video, a sound or a document. */
+export type Media = 'image' | 'video' | 'audio' | 'document';
 
 /**
  * What a piece of metadata is about. The cleaning options remove metadata by kind.
@@ -191,14 +194,32 @@ export type WarningCode =
   | 'hidden-data'
   | 'unknown-critical-chunk'
   | 'damaged-metadata'
-  | 'remote-credentials';
+  | 'remote-credentials'
+  /** The file ends early, inside its image or sound data: what is there is kept as it is. */
+  | 'truncated'
+  /** A document with macros: code that can run when it is opened. Cleaning does not remove it. */
+  | 'macros';
+
+/** Something sensitive found in the content of a file (not in its metadata). */
+export interface ContentFinding {
+  /** Where in the file: an entry of an archive, a part of a document, `text`… */
+  where: string;
+  secrets: SecretMatch[];
+}
 
 export interface Analysis {
   format: Format;
+  media: Media;
+  /** For formats with variants (a macro-enabled Word file…): its own type, extension and name. */
+  mime?: string;
+  ext?: string;
+  label?: string;
   size: number;
   width?: number;
   height?: number;
   fields: Field[];
+  /** Keys and personal paths in the content itself (a document's text): cleaning does not remove them. */
+  content?: ContentFinding[];
   c2pa?: C2paSummary;
   ai: AiSummary;
   warnings: WarningCode[];
@@ -208,6 +229,11 @@ export interface Analysis {
   internal: unknown;
   /** Original bytes (empty for a long video, which is read in parts: see `size`). */
   bytes: Uint8Array;
+  /**
+   * The file ends before its image (or sound) data, or in the middle of its metadata: there is
+   * nothing that could be cleaned, only metadata to show. `clean` refuses it.
+   */
+  incomplete?: boolean;
 }
 
 export type PresetId = 'privacy' | 'location' | 'prompt' | 'everything' | 'custom';
@@ -227,6 +253,8 @@ export type NoteCode =
   | 'apple-idot-dropped'
   | 'iptc-digest-dropped'
   | 'ai-label-skipped'
+  /** The format has no standard place for an AI label (MP3, FLAC). */
+  | 'ai-label-unsupported'
   | 'nothing-to-remove';
 
 export interface CleanResult {
@@ -275,5 +303,13 @@ export class CorruptFileError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'CorruptFileError';
+  }
+}
+
+/** The file was cut off before its image (or sound), or in the middle of its metadata. */
+export class IncompleteFileError extends CorruptFileError {
+  constructor() {
+    super('The file is incomplete');
+    this.name = 'IncompleteFileError';
   }
 }

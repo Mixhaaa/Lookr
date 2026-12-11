@@ -70,6 +70,7 @@ export function parseJpeg(b: Uint8Array): ParsedFile {
   let o = 2;
   let eoi = false;
   let damaged = false;
+  let cut: Part | undefined;
   while (o < b.length) {
     if (b[o] !== 0xff) {
       // Stray bytes between segments: keep them as they are.
@@ -98,7 +99,14 @@ export function parseJpeg(b: Uint8Array): ParsedFile {
     if (m + 4 > b.length) break;
     const len = u16be(b, m + 2);
     const end = m + 2 + len;
-    if (len < 2 || end > b.length) {
+    if (len >= 2 && end > b.length) {
+      // The file ends inside this segment: what is left of it is still read (and shown).
+      cut = { kind: 'seg', marker, start: o, end: b.length, payload: b.subarray(m + 4), role: { r: 'keep' } };
+      parts.push(cut);
+      o = b.length;
+      break;
+    }
+    if (len < 2) {
       parts.push({ kind: 'data', marker: 0, start: o, end: b.length, role: { r: 'keep' } });
       o = b.length;
       damaged = true;
@@ -142,7 +150,7 @@ export function parseJpeg(b: Uint8Array): ParsedFile {
   let xmpN = 0;
   let psN = 0;
 
-  parts.forEach((part, i) => {
+  const describe = (part: Part, i: number) => {
     if (part.kind !== 'seg' || !part.payload) return;
     const pl = part.payload;
     const mk = part.marker;
@@ -239,7 +247,28 @@ export function parseJpeg(b: Uint8Array): ParsedFile {
     const text = decodeText(pl);
     fields.push({ id, kind, group: 'JPEG', key: name || where, where, value, size: pl.length, secrets: findSecrets(text) });
     part.role = { r: 'field', id };
+  };
+  parts.forEach((part, i) => {
+    if (part !== cut) return describe(part, i);
+    // What is left of a cut segment is read as far as it goes; if that says nothing, it is shown as is.
+    const before = fields.length;
+    try {
+      describe(part, i);
+    } catch {
+      /* shown below */
+    }
+    const metadata = (part.marker >= 0xe0 && part.marker <= 0xef) || part.marker === 0xfe;
+    if (metadata && !fields.slice(before).some((f) => f.kind !== 'technical')) {
+      const pl = part.payload!;
+      fields.push({ id: `cut${i}`, kind: 'other', group: 'JPEG', key: identifier(pl) || `APP${part.marker - 0xe0}`, where: 'JPEG', value: '', size: pl.length, secrets: findSecrets(decodeText(pl)) });
+    }
   });
+  // Without compressed data (a scan) there is no picture at all. A cut metadata segment cannot be
+  // cleaned either: the file can only be inspected.
+  const scanned = parts.some((p) => p.kind === 'seg' && p.marker === 0xda && p !== cut);
+  const metadataCut = !!cut && ((cut.marker >= 0xe0 && cut.marker <= 0xef) || cut.marker === 0xfe);
+  const incomplete = !scanned || metadataCut;
+  if (scanned && !eoi && !incomplete) warnings.push('truncated');
 
   if (icc.length) {
     const data = concat(icc.sort((a, z) => (a.payload![12] ?? 0) - (z.payload![12] ?? 0)).map((p) => p.payload!.subarray(14)));
@@ -353,5 +382,6 @@ export function parseJpeg(b: Uint8Array): ParsedFile {
     orientation: exifParsed ? orientation(exifParsed) : 1,
     write,
     essence,
+    incomplete,
   };
 }

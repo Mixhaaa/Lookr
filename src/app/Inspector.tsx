@@ -113,9 +113,11 @@ interface SecretsProps {
   /** Only serious and important findings (the minor ones are in the details). */
   serious?: boolean;
   title?: string;
+  /** A line under the title, when the list needs one. */
+  note?: string;
 }
 
-export function SecretsList({ fields, content = [], stealth, serious = true, title = t.sections.secrets }: SecretsProps) {
+export function SecretsList({ fields, content = [], stealth, serious = true, title = t.sections.secrets, note }: SecretsProps) {
   const rows = secretRows(fields, content, stealth, serious);
   if (!rows.length) return null;
   // Rows are sorted by severity, so the first one is the worst.
@@ -126,6 +128,7 @@ export function SecretsList({ fields, content = [], stealth, serious = true, tit
         {title}
         <span class="count">{rows.length}</span>
       </h3>
+      {note && <p class="secrets-note">{note}</p>}
       <ul class="secret-list">
         {rows.map((r, i) => (
           <li key={i} class={`secret ${r.secret.severity}`}>
@@ -160,7 +163,7 @@ interface Props {
   c2pa?: C2paSummary;
   aiLabel?: string;
   stealth?: StealthInfo;
-  /** For files that are only inspected: keys, paths and addresses found in the content. */
+  /** Keys, paths and addresses found in the content (cleaning keeps them). */
   content?: ContentFinding[];
 }
 
@@ -221,7 +224,7 @@ export function Inspector({ fields, decisions, location, c2pa, aiLabel, stealth,
         </section>
       )}
 
-      {content.length > 0 && <SecretsList fields={[]} content={content} serious={false} title={t.sections.content} />}
+      {content.length > 0 && <SecretsList fields={[]} content={content} serious={false} title={readOnly ? t.sections.content : t.sections.contentKept} />}
 
       {technical.length > 0 && (
         <details class="section technical">

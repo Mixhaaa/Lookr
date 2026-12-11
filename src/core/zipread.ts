@@ -34,11 +34,29 @@ export interface ZipEntry {
   /** Modification time as written in the archive (local time of whoever made it). */
   modified?: string;
   comment: string;
+  /** The entry as written in the central directory, for rewriting the archive. */
+  raw: {
+    name: Uint8Array;
+    comment: Uint8Array;
+    extra: Uint8Array;
+    flags: number;
+    crc: number;
+    madeBy: number;
+    time: number;
+    date: number;
+    internal: number;
+    external: number;
+  };
 }
 
 export interface ZipArchive {
   entries: ZipEntry[];
   comment: string;
+  /** Raw bytes of the archive comment. */
+  commentRaw: Uint8Array;
+  /** Where the central directory starts, and where the end record (with its comment) ends. */
+  cdOffset: number;
+  end: number;
   /** Reads an entry, at most `limit` bytes of it. */
   read(entry: ZipEntry, limit: number): Promise<Uint8Array | undefined>;
 }
@@ -75,7 +93,9 @@ export async function openZip(src: Source): Promise<ZipArchive | undefined> {
   let cdSize = u32le(tail, eocd + 12);
   let cdOffset = u32le(tail, eocd + 16);
   const commentLen = u16le(tail, eocd + 20);
-  const comment = decodeName(tail.subarray(eocd + 22, eocd + 22 + commentLen), false);
+  const commentRaw = tail.slice(eocd + 22, eocd + 22 + commentLen);
+  const comment = decodeName(commentRaw, false);
+  const end = src.size - tailLen + Math.min(tail.length, eocd + 22 + commentLen);
   if (count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
     // ZIP64: the real values are in another record, found through a locator just before.
     const loc = eocd - 20;
@@ -113,15 +133,29 @@ export async function openZip(src: Source): Promise<ZipArchive | undefined> {
       }
       e += 4 + len;
     }
+    const nameRaw = cd.slice(p + 46, p + 46 + n);
+    const commentRaw = cd.slice(p + 46 + n + m, p + 46 + n + m + k);
     entries.push({
-      name: decodeName(cd.subarray(p + 46, p + 46 + n), (flags & 0x800) !== 0),
+      name: decodeName(nameRaw, (flags & 0x800) !== 0),
       method: u16le(cd, p + 10),
       compressedSize,
       size,
       offset,
       encrypted: (flags & 1) !== 0,
       modified: dosTime(u16le(cd, p + 14), u16le(cd, p + 12)),
-      comment: decodeName(cd.subarray(p + 46 + n + m, p + 46 + n + m + k), (flags & 0x800) !== 0),
+      comment: decodeName(commentRaw, (flags & 0x800) !== 0),
+      raw: {
+        name: nameRaw,
+        comment: commentRaw,
+        extra: extra.slice(),
+        flags,
+        crc: u32le(cd, p + 16),
+        madeBy: u16le(cd, p + 4),
+        time: u16le(cd, p + 12),
+        date: u16le(cd, p + 14),
+        internal: u16le(cd, p + 36),
+        external: u32le(cd, p + 38),
+      },
     });
     p += 46 + n + m + k;
   }
@@ -139,5 +173,5 @@ export async function openZip(src: Source): Promise<ZipArchive | undefined> {
     return inflateBounded(data, limit, { expected: Math.min(entry.size, limit) });
   };
 
-  return { entries, comment, read };
+  return { entries, comment, commentRaw, cdOffset, end, read };
 }

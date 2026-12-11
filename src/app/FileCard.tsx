@@ -3,8 +3,8 @@
 
 import { Fragment, type FunctionComponent } from 'preact';
 import { useState } from 'preact/hooks';
-import { formatBytes, plan, type Analysis, type CleanOptions, type Field, type Inspection, type InspectWarning, type Kind, type WarningCode } from '../core';
-import { t } from '../i18n';
+import { plan, type Analysis, type CleanOptions, type Field, type FileType, type Inspection, type InspectWarning, type Kind, type WarningCode } from '../core';
+import { formatSize, t } from '../i18n';
 import { canShareFiles } from './download';
 import { currentOutput, type FileItem, type Output } from './files';
 import {
@@ -26,7 +26,7 @@ import {
 } from './icons';
 import { hasSerious, Inspector, SecretsList } from './Inspector';
 import { FAMILY_ICONS, KIND_ICONS, sourceTypeLabel } from './labels';
-import { isVideo, nameRevealsDate, outputName } from './names';
+import { formatLabel, nameRevealsDate, outputName } from './names';
 
 type Tone = 'danger' | 'warn' | 'ai' | 'info' | 'muted' | 'ok';
 type How = 'download' | 'share';
@@ -96,7 +96,7 @@ function chipsFor(item: FileItem, a: Analysis, warnings: Array<WarningCode | 'st
   const chips: Chip[] = [];
   const stealth = item.stealth;
   const has = (k: Kind) => a.fields.some((f) => f.kind === k);
-  const secrets = seriousCount(a.fields, stealth?.secrets);
+  const secrets = seriousCount(a.fields, [...(stealth?.secrets ?? []), ...(a.content ?? []).flatMap((c) => c.secrets)]);
   if (secrets) chips.push({ tone: 'danger', icon: IconKey, text: t.chips.secrets(secrets) });
   if (a.location || has('location')) chips.push({ tone: 'warn', icon: IconPin, text: t.chips.location });
   if (a.fields.some((f) => f.kind === 'device' && /serial|uniqueid/i.test(f.key))) chips.push({ tone: 'warn', icon: IconCamera, text: t.chips.device });
@@ -123,6 +123,7 @@ const WARNING_TONE: Record<WarningCode | 'stealth-pixels' | InspectWarning, Tone
   'remote-credentials': 'info',
   'unknown-critical-chunk': 'muted',
   'damaged-metadata': 'muted',
+  truncated: 'info',
   'disguised-program': 'danger',
   'misleading-name': 'danger',
   'extension-mismatch': 'warn',
@@ -242,23 +243,23 @@ function Result({ item, out, name, neutral, onSave }: { item: FileItem; out: Out
   const personal = left.filter((f) => f.kind !== 'technical');
   const counts = new Map<Kind, number>();
   for (const f of personal) counts.set(f.kind, (counts.get(f.kind) ?? 0) + 1);
-  const rotated = a.fields.some((f) => f.key === 'Orientation' && f.value !== '1');
-  const video = isVideo(a.format);
+  // About the picture itself: a rotated photo inside a document is not news.
+  const rotated = (a.media === 'image' || a.media === 'video') && a.fields.some((f) => f.key === 'Orientation' && f.value !== '1');
   return (
-    <div class="result" role="status">
+    <div class="result">
       <div class="result-head">
         <span class="done">
           <IconCheck size={18} />
           {t.result.done}
         </span>
-        <span class="muted">{t.result.sizes(formatBytes(a.size), formatBytes(r.size))}</span>
+        <span class="muted">{t.result.sizes(formatSize(a.size), formatSize(r.size))}</span>
         <span class="result-actions">
           <SaveButtons onSave={onSave} />
         </span>
       </div>
       <ul class="checks">
         {out.checking && <li class="note">{t.result.checking}</li>}
-        {out.check && <li class={out.check.imageIdentical ? 'ok' : 'bad'}>{out.check.imageIdentical ? (video ? t.result.identicalVideo : t.result.identical) : t.result.notIdentical}</li>}
+        {out.check && <li class={out.check.imageIdentical ? 'ok' : 'bad'}>{out.check.imageIdentical ? t.result.identical[a.media] : t.result.notIdentical}</li>}
         {out.check?.orientationKept && rotated && <li class="ok">{t.result.orientation}</li>}
         {r.notes.map((n) => (
           <li key={n} class="note">
@@ -270,7 +271,7 @@ function Result({ item, out, name, neutral, onSave }: { item: FileItem; out: Out
         <div class="rescan">
           {personal.length === 0 ? (
             <span>
-              <strong>{t.result.noPersonal}</strong> {t.result.onlyTechnical(left.length)}
+              <strong>{t.result.noPersonal}</strong> {t.result.onlyTechnical(left.length, a.media)}
             </span>
           ) : (
             <>
@@ -291,6 +292,12 @@ function Result({ item, out, name, neutral, onSave }: { item: FileItem; out: Out
       {neutral && <p class="muted small">{t.result.savedAs(name)}</p>}
     </div>
   );
+}
+
+/** The icon of a file Lookr cleans when it has no picture. */
+function familyOf(a: Analysis): keyof typeof FAMILY_ICONS {
+  if (a.media !== 'document') return a.media;
+  return a.format === 'xlsx' ? 'spreadsheet' : a.format === 'pptx' ? 'presentation' : 'document';
 }
 
 interface CleanProps {
@@ -314,21 +321,20 @@ function CleanCard({ item, index, options, neutral, busy, share, onClean, onRemo
   const all: Array<WarningCode | 'stealth-pixels'> = [...a.warnings, ...(item.stealth ? (['stealth-pixels'] as const) : [])];
   // After cleaning, warnings about what was removed are no longer true.
   const warnings = out && out.result.changed && !out.checking ? all.filter((w) => LASTING.has(w) || out.after?.warnings.includes(w as WarningCode)) : all;
-  const name = outputName(item.name, a.format, index, neutral, out?.result.changed ?? !p.unchanged);
+  const name = outputName(item.name, a, index, neutral, out?.result.changed ?? !p.unchanged);
   const how: How = share ? 'share' : 'download';
-  const video = isVideo(a.format);
 
   // Once cleaned, the chips still say what the original revealed, in a neutral color (see styles.css).
   return (
     <li class={out?.result.changed && !out.checking ? 'card cleaned' : 'card'}>
       <div class="card-head">
-        <CardPreview item={item} family={video ? 'video' : 'image'} />
+        <CardPreview item={item} family={familyOf(a)} />
         <div class="card-title">
           <h3 title={item.name}>
             <FileName name={item.name} />
           </h3>
           <p class="meta">
-            <Facts items={[a.format.toUpperCase(), a.width && a.height ? size(a) : '', formatBytes(a.size), t.file.found(a.fields.length)]} />
+            <Facts items={[formatLabel(a), a.width && a.height ? size(a) : '', formatSize(a.size), t.file.found(a.fields.length)]} />
           </p>
         </div>
         <RemoveButton item={item} onRemove={onRemove} />
@@ -336,6 +342,8 @@ function CleanCard({ item, index, options, neutral, busy, share, onClean, onRemo
       </div>
 
       <SecretsList fields={a.fields} stealth={item.stealth} />
+      {/* Keys or paths written in the document itself: cleaning the metadata does not touch them. */}
+      <SecretsList fields={[]} content={a.content} title={t.sections.contentKept} note={t.sections.contentKeptNote} />
       <Warnings codes={warnings} />
 
       {!out && (
@@ -380,7 +388,7 @@ function CleanCard({ item, index, options, neutral, busy, share, onClean, onRemo
         </button>
       </div>
 
-      {open && <Inspector fields={a.fields} decisions={p.decisions} location={a.location} c2pa={a.c2pa} aiLabel={p.aiLabel} stealth={item.stealth} />}
+      {open && <Inspector fields={a.fields} decisions={p.decisions} location={a.location} c2pa={a.c2pa} aiLabel={p.aiLabel} stealth={item.stealth} content={a.content} />}
     </li>
   );
 }
@@ -425,13 +433,24 @@ function inspectChips(i: Inspection): Chip[] {
   return chips;
 }
 
+/** The name of a type, translated when it is a description rather than a format ("Text"). */
+function typeName(type: FileType): string {
+  return type.id in t.typeNames ? t.typeNames[type.id as keyof typeof t.typeNames] : type.name;
+}
+
+/** "Documento: PDF"; just "Texto" for plain text, whose family says it all. */
+function typeLabel(type: FileType): string {
+  const name = typeName(type);
+  return name ? `${t.families[type.family]}: ${name}` : t.families[type.family];
+}
+
 function InspectCard({ item, onRemove }: { item: FileItem; onRemove: (id: string) => void }) {
   const [open, setOpen] = useState(false);
   const i = item.inspection!;
   const personal = i.fields.filter((f) => f.kind !== 'technical');
   const warnings = i.warnings.filter((w) => !(w === 'runnable' && i.warnings.includes('disguised-program')));
   const found = personal.length > 0 || i.content.length > 0 || warnings.some((w) => WARNING_TONE[w] === 'danger' || WARNING_TONE[w] === 'warn');
-  const note = item.inspectReason === 'damaged' ? t.inspect.damaged : item.inspectReason === 'too-big' ? t.inspect.tooBig : t.inspect.readOnly;
+  const note = item.inspectReason ? { damaged: t.inspect.damaged, incomplete: t.inspect.incomplete, 'too-big': t.inspect.tooBig }[item.inspectReason] : t.inspect.readOnly;
   return (
     <li class="card inspect">
       <div class="card-head">
@@ -441,9 +460,9 @@ function InspectCard({ item, onRemove }: { item: FileItem; onRemove: (id: string
             <FileName name={item.name} />
           </h3>
           <p class="meta">
-            {t.families[i.type.family]}: {i.type.name}
-            {i.claimed && ` (${t.inspect.claimed(i.claimed.name)})`}
-            <Facts lead items={[formatBytes(i.size), i.fields.length > 0 ? t.file.found(i.fields.length) : '']} />
+            {i.size === 0 ? t.inspect.empty : typeLabel(i.type)}
+            {i.claimed && ` (${t.inspect.claimed(typeName(i.claimed) || t.families[i.claimed.family].toLowerCase())})`}
+            {i.size > 0 && <Facts lead items={[formatSize(i.size), i.fields.length > 0 ? t.file.found(i.fields.length) : '']} />}
           </p>
         </div>
         <RemoveButton item={item} onRemove={onRemove} />
