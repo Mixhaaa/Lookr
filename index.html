@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="referrer" content="no-referrer" />
     <title>Lookr · Mira qué revelan tus archivos antes de compartirlos</title>
-    <meta name="description" content="Revisa y limpia los metadatos de tus fotos y vídeos (GPS, autor, prompts de IA, claves de API…) sin perder calidad, y mira qué revela cualquier otro archivo. Todo ocurre en tu navegador." />
-    <meta name="theme-color" content="#f6f7f9" />
+    <meta name="description" content="Revisa y limpia los metadatos de tus fotos, vídeos y documentos (GPS, autor, prompts de IA, claves de API…) sin perder calidad, y mira qué revela cualquier otro archivo. Todo ocurre en tu navegador." />
+    <meta name="theme-color" content="#f5f5f7" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Lookr" />
     <meta property="og:title" content="Lookr · Mira qué revelan tus archivos antes de compartirlos" />
@@ -30,7 +30,7 @@
         } catch (e) {}
         var dark = pref === 'dark' || (pref !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-        document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#0b0f15' : '#f6f7f9');
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#000000' : '#f5f5f7');
       })();
     </script>
   </head>

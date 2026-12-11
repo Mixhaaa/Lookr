@@ -1,13 +1,13 @@
 {
   "name": "Lookr · Mira qué revelan tus archivos",
   "short_name": "Lookr",
-  "description": "Revisa y limpia los metadatos de tus fotos y vídeos sin perder calidad, y mira qué revela cualquier otro archivo. Todo ocurre en tu navegador.",
+  "description": "Revisa y limpia los metadatos de tus fotos, vídeos y documentos sin perder calidad, y mira qué revela cualquier otro archivo. Todo ocurre en tu navegador.",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f6f7f9",
-  "theme_color": "#f6f7f9",
+  "background_color": "#f5f5f7",
+  "theme_color": "#f5f5f7",
   "icons": [
     {
       "src": "icon-192.png",

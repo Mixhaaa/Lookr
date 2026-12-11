@@ -73,7 +73,7 @@ test('the theme: chosen, kept without a flash, or the system’s', async ({ page
   await page.goto('./');
   await page.getByRole('radio', { name: 'Oscuro' }).check();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#0b0f15');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#000000');
   // The script in the page's head applies it before anything is painted.
   const painted = page.waitForEvent('domcontentloaded');
   await page.reload({ waitUntil: 'commit' });
@@ -301,6 +301,13 @@ test.describe('touch screens', () => {
     // With one file, the bar does what the card's own button would: no second button.
     await expect(page.locator('.card .main-action')).toBeHidden();
   });
+});
+
+// The bars are frosted glass: what scrolls under them is blurred, not shown through.
+test('the bars that stay on screen blur what is under them', async ({ page, isMobile }) => {
+  await tryExamplePhoto(page);
+  const bar = page.locator(isMobile ? '.action-bar' : '.top');
+  expect(await bar.evaluate((el) => getComputedStyle(el).backdropFilter)).toContain('blur(20px)');
 });
 
 test('the keyboard reaches everything, with a visible focus', async ({ page, isMobile }) => {

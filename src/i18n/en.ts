@@ -10,7 +10,7 @@ export const en: Strings = {
     name: 'Lookr',
     title: 'Lookr · See what your files reveal before you share them',
     description:
-      'Inspect and clean the metadata of your photos and videos (GPS, author, AI prompts, API keys…) without losing quality, and see what any other file reveals. Everything happens in your browser.',
+      'Inspect and clean the metadata of your photos, videos and documents (GPS, author, AI prompts, API keys…) without losing quality, and see what any other file reveals. Everything happens in your browser.',
     tagline: 'See what your files reveal before you share them',
     intro: 'Photos, videos and documents carry data you cannot see: where, with what, who… even keys. Lookr shows it to you and removes it without losing quality.',
     source: 'Source code',

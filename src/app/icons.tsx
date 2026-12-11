@@ -315,11 +315,11 @@ export const IconType = (p: P) => (
   </Icon>
 );
 
-/** Lookr's mark: an eye whose pupil is a lens. */
+/** Lookr's mark: an eye whose pupil is a lens, in the color of the text (graphite, or white in the dark). */
 export const Logo = ({ size = 28 }: { size?: number }) => (
   <svg class="logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-    <rect width="32" height="32" rx="9" fill="var(--accent)" />
-    <path d="M5.5 16c2.6-4.4 6.2-6.6 10.5-6.6s7.9 2.2 10.5 6.6c-2.6 4.4-6.2 6.6-10.5 6.6S8.1 20.4 5.5 16z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round" />
-    <circle cx="16" cy="16" r="3.6" fill="#fff" />
+    <rect width="32" height="32" rx="9" fill="var(--text)" />
+    <path d="M5.5 16c2.6-4.4 6.2-6.6 10.5-6.6s7.9 2.2 10.5 6.6c-2.6 4.4-6.2 6.6-10.5 6.6S8.1 20.4 5.5 16z" fill="none" stroke="var(--bg)" stroke-width="2" stroke-linejoin="round" />
+    <circle cx="16" cy="16" r="3.6" fill="var(--bg)" />
   </svg>
 );

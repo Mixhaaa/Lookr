@@ -105,7 +105,7 @@ npm run build
 
 `npm run preview` sirve la carpeta `dist/` tal como quedará publicada (con la CSP y el service worker).
 
-Las pruebas en el navegador (Playwright con Chromium, como ordenador y como móvil) compilan la web y comprueban la accesibilidad con axe en tema claro y oscuro, que no haya desplazamiento horizontal, el tamaño de las zonas táctiles y de la letra, el tema y el idioma, limpiar, compartir, el ZIP, los archivos compartidos desde otra app y el uso sin conexión:
+Las pruebas en el navegador (Playwright con Chromium, como ordenador y como móvil) compilan la web y comprueban la accesibilidad con axe en tema claro y oscuro, que no haya desplazamiento horizontal, el tamaño de las zonas táctiles y de la letra, que las barras fijas difuminen lo que pasa por debajo, el tema y el idioma, limpiar, compartir, el ZIP, los archivos compartidos desde otra app y el uso sin conexión:
 
 ```bash
 npx playwright install chromium
@@ -126,6 +126,7 @@ Los archivos de prueba de `tests/fixtures/generated/` y los ejemplos de la porta
 - `tests/`: pruebas por cada archivo de ejemplo; propiedades que deben cumplirse en todos los modos (imagen idéntica, no queda nada que el modo debía quitar, limpiar dos veces da lo mismo); archivos truncados o dañados; y comparación de los resultados con Pillow, ImageMagick, ffmpeg (el sonido decodificado), python-docx, openpyxl, python-pptx, LibreOffice (las páginas dibujadas), poppler, pypdf y pdfminer (las páginas, el texto, las imágenes y los adjuntos de los PDF), para no depender solo del propio código.
 - `e2e/`: las pruebas en el navegador.
 - `scripts/`: el generador de los archivos de prueba y los comprobadores con Pillow y ffmpeg.
+- `docs/`: la revisión de cada versión ([v2](docs/auditoria-v2.md), [v3](docs/auditoria-v3.md)) y el [diseño de la v4](docs/diseno-v4.md), con capturas de antes y después.
 
 ## Publicar en GitHub Pages
 

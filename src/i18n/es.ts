@@ -10,7 +10,7 @@ export const es = {
     name: 'Lookr',
     title: 'Lookr · Mira qué revelan tus archivos antes de compartirlos',
     description:
-      'Revisa y limpia los metadatos de tus fotos y vídeos (GPS, autor, prompts de IA, claves de API…) sin perder calidad, y mira qué revela cualquier otro archivo. Todo ocurre en tu navegador.',
+      'Revisa y limpia los metadatos de tus fotos, vídeos y documentos (GPS, autor, prompts de IA, claves de API…) sin perder calidad, y mira qué revela cualquier otro archivo. Todo ocurre en tu navegador.',
     tagline: 'Mira qué revelan tus archivos antes de compartirlos',
     intro: 'Fotos, vídeos y documentos guardan datos que no se ven: dónde, con qué, quién… hasta claves. Lookr te los enseña y los quita sin perder calidad.',
     source: 'Código fuente',

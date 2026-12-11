@@ -5,7 +5,7 @@ export type ThemePref = 'auto' | 'light' | 'dark';
 
 const KEY = 'lookr-theme';
 /** Color of the browser's bar for each theme (the page background). */
-export const THEME_COLORS = { light: '#f6f7f9', dark: '#0b0f15' } as const;
+export const THEME_COLORS = { light: '#f5f5f7', dark: '#000000' } as const;
 
 const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : undefined;
 

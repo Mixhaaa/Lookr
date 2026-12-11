@@ -4,7 +4,7 @@
 import { t } from '../i18n';
 import { DropZone } from './DropZone';
 import { EXAMPLE_PHOTO, EXAMPLES, type Example } from './examples';
-import { IconCheck, IconCode, IconLock, IconPin, IconScan, IconWifiOff } from './icons';
+import { IconCheck, IconCode, IconLock, IconPin, IconWifiOff } from './icons';
 import { KIND_ICONS } from './labels';
 
 const REPO_URL: string | undefined = import.meta.env.VITE_REPO_URL || undefined;
@@ -14,17 +14,13 @@ function XRay({ onTry }: { onTry: () => void }) {
     <figure class="xray" aria-labelledby="xray-title">
       <div class="xray-photo">
         <img src={EXAMPLE_PHOTO} alt="" width={640} height={480} decoding="async" />
-        <span class="xray-scan" aria-hidden="true" />
         <span class="xray-pin" aria-hidden="true">
           <IconPin size={18} />
         </span>
         <span class="xray-file">{t.preview.file}</span>
       </div>
       <figcaption>
-        <p class="eyebrow">
-          <IconScan size={16} />
-          {t.preview.label}
-        </p>
+        <p class="eyebrow">{t.preview.label}</p>
         <h2 id="xray-title" class="xray-title">
           {t.preview.found}
         </h2>
@@ -33,8 +29,8 @@ function XRay({ onTry }: { onTry: () => void }) {
             const Icon = KIND_ICONS[it.kind];
             return (
               <li key={it.kind}>
-                <span class="xray-icon">
-                  <Icon size={16} />
+                <span class={`xray-icon k-${it.kind}`}>
+                  <Icon size={17} />
                 </span>
                 <span>
                   <b>{t.kinds[it.kind].name}</b>
@@ -45,7 +41,7 @@ function XRay({ onTry }: { onTry: () => void }) {
           })}
         </ul>
         <p class="xray-after">
-          <IconCheck size={16} />
+          <IconCheck size={14} />
           {t.preview.after}
         </p>
         <button type="button" class="btn" onClick={onTry}>
