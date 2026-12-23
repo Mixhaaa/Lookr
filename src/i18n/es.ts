@@ -130,7 +130,7 @@ export const es = {
   warnings: {
     'invisible-watermark': {
       title: 'Puede llevar una marca de agua invisible',
-      body: 'Muchos generadores (Google SynthID, OpenAI, Adobe…) marcan los propios píxeles. Eso no son metadatos: sigue ahí después de limpiar, y está bien que así sea.',
+      body: 'Muchos generadores (Google SynthID, OpenAI, Adobe…) marcan el propio contenido: los píxeles, el sonido o incluso el texto. Eso no son metadatos: sigue ahí después de limpiar, y está bien que así sea.',
     },
     'durable-credentials': {
       title: 'Content Credentials duraderas',
@@ -225,7 +225,7 @@ export const es = {
   } satisfies Record<InspectWarning, { title: string; body: string }>,
   notes: {
     'c2pa-invalidated': 'Las Content Credentials se han quitado porque cualquier cambio en el archivo invalida su firma.',
-    'ai-label-written': 'Se ha escrito la etiqueta estándar «{label}» para que la imagen siga declarando su origen.',
+    'ai-label-written': 'Se ha escrito la etiqueta estándar «{label}» para que el archivo siga declarando su origen.',
     'makernote-dropped': 'Se ha quitado la MakerNote del fabricante: no se puede conservar con seguridad al reescribir el EXIF.',
     'tiff-thumbnail-dropped': 'Se ha quitado una miniatura en formato TIFF que no se podía reubicar.',
     'apple-idot-dropped': 'Se ha quitado un índice de Apple (iDOT) que dejaría de ser válido.',

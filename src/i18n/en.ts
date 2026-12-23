@@ -130,7 +130,7 @@ export const en: Strings = {
   warnings: {
     'invisible-watermark': {
       title: 'It may carry an invisible watermark',
-      body: 'Many generators (Google SynthID, OpenAI, Adobe…) mark the pixels themselves. That is not metadata: it stays after cleaning, and rightly so.',
+      body: 'Many generators (Google SynthID, OpenAI, Adobe…) mark the content itself: the pixels, the sound or even the text. That is not metadata: it stays after cleaning, and rightly so.',
     },
     'durable-credentials': {
       title: 'Durable Content Credentials',
@@ -225,7 +225,7 @@ export const en: Strings = {
   },
   notes: {
     'c2pa-invalidated': 'The Content Credentials were removed because any change to the file invalidates their signature.',
-    'ai-label-written': 'The standard label “{label}” was written so that the image still declares its origin.',
+    'ai-label-written': 'The standard label “{label}” was written so that the file still declares its origin.',
     'makernote-dropped': 'The maker’s MakerNote was removed: it cannot be kept safely when the EXIF is rewritten.',
     'tiff-thumbnail-dropped': 'A TIFF thumbnail that could not be moved was removed.',
     'apple-idot-dropped': 'An Apple index (iDOT) that would no longer be valid was removed.',

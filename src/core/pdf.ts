@@ -15,6 +15,8 @@ export interface PdfReport {
   xmp: Uint8Array[];
   comments: Array<{ author?: string; text?: string; date?: string }>;
   attachments: string[];
+  /** Content Credentials (C2PA) attached to the document: an embedded file marked as such. */
+  c2pa: boolean;
   javascript: boolean;
   /** JPEG images that carry EXIF or XMP. */
   photos: Uint8Array[];
@@ -123,6 +125,7 @@ export function parsePdf(b: Uint8Array): PdfReport {
     xmp: [],
     comments: [],
     attachments: [],
+    c2pa: false,
     javascript: /\/(JavaScript|JS)\b/.test(s),
     photos: [],
   };
@@ -202,6 +205,7 @@ export function parsePdf(b: Uint8Array): PdfReport {
   const infoRefs = [...s.matchAll(/\/Info\s+(\d+)\s+\d+\s+R/g)];
   const current = infoRefs.length ? Number(infoRefs[infoRefs.length - 1][1]) : undefined;
   const older: PdfReport['info'] = [];
+  const isC2pa = (dict: string) => /\/AFRelationship\s*\/C2PA_Manifest\b/.test(dict) || /\/Subtype\s*\/application#2[Ff]c2pa\b/.test(dict);
   for (const { num, body: dict } of dicts) {
     if (INFO_KEYS.test(dict) && !/\/Parent\b|\/Subtype\b|\/Type\s*\/(Annot|Catalog|Page|Font|XObject)/.test(dict)) {
       const list = current === undefined || num === current ? report.info : older;
@@ -218,10 +222,19 @@ export function parsePdf(b: Uint8Array): PdfReport {
         if (v?.trim()) list.push({ key, value: v.trim(), obj });
       }
     }
-    if (ANNOT_SUBTYPES.test(dict) && report.comments.length < 500) {
+    // The annotation that holds Content Credentials is not a comment.
+    const attached = /\/Subtype\s*\/FileAttachment\b/.test(dict);
+    const fs = attached ? /\/FS\s+(\d+)\s+\d+\s+R/.exec(dict) : null;
+    const credentials = attached && (isC2pa(dict) || (!!fs && isC2pa(objects.get(Number(fs[1])) ?? '')));
+    if (ANNOT_SUBTYPES.test(dict) && !credentials && report.comments.length < 500) {
       const author = valueOf(dict, 'T', objects);
       const text = valueOf(dict, 'Contents', objects);
       if (author || text) report.comments.push({ author: author?.trim() || undefined, text: text?.trim() || undefined, date: valueOf(dict, 'M', objects) });
+    }
+    // The file specification of Content Credentials, or their stream: not an attachment.
+    if (isC2pa(dict)) {
+      report.c2pa = true;
+      continue;
     }
     if (/\/EF\s*<</.test(dict) || /\/Type\s*\/Filespec/.test(dict)) {
       const name = valueOf(dict, 'UF', objects) ?? valueOf(dict, 'F', objects);

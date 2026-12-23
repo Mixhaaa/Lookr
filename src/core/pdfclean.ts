@@ -4,18 +4,21 @@
 // go. In the objects that stay, only metadata is edited: the document information, XMP, page
 // thumbnails, private data of the program that made it, who wrote each comment and when, the dates of
 // attached files, paths of the computer it was made on, and the EXIF and XMP of the photos inside.
+// Content Credentials (C2PA), attached to the document as a file, are read and removed with
+// everything that points to them.
 // Encrypted and signed files are only inspected: cleaning them needs the password, or breaks the signature.
 
 import { detectAiTool, detectGenerationText } from './ai';
 import { zlibSync } from 'fflate';
 import { concat, decodeUtf16 } from './bytes';
+import { c2paField, summarizeC2pa, type C2paDetails } from './c2pa';
 import { crc32 } from './crc32';
 import { compositeField, removedFn, type ParsedFile } from './format';
 import { pdfDate } from './pdf';
 import { findSecrets } from './secrets';
 import type { OutputPart, Patched } from './source';
 import { CorruptFileError, ProtectedFileError, type ContentFinding, type Field, type Kind, type WarningCode, type WriteContext } from './types';
-import { NS, parseXmp, rewriteXmp, xmpFields, type XmpDoc } from './xmp';
+import { labelXmp, NS, parseXmp, rewriteXmp, xmpFields, type XmpDoc } from './xmp';
 import { inflateBounded } from './zipread';
 
 export type PhotoParser = (b: Uint8Array) => ParsedFile | undefined;
@@ -1064,6 +1067,8 @@ interface Roles {
   anonymous: Set<Dict>;
   /** Paths compared by their last part, as cleaning leaves them. */
   paths: Set<Value>;
+  /** Items cleaning takes out of arrays (Content Credentials, and what points to them): left out. */
+  omit: Set<Value>;
 }
 
 function addIgnore(roles: Roles, d: Dict, ...keys: string[]): void {
@@ -1162,7 +1167,7 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
   const fields: Field[] = [];
   const warnings = new Set<WarningCode>();
   const editors: Editor[] = [];
-  const roles: Roles = { ignore: new Map(), anonymous: new Set(), paths: new Set() };
+  const roles: Roles = { ignore: new Map(), anonymous: new Set(), paths: new Set(), omit: new Set() };
   const add = (f: Omit<Field, 'group' | 'secrets'> & Partial<Pick<Field, 'group' | 'secrets'>>) => {
     const field: Field = { group: 'PDF', secrets: findSecrets(f.value), ...f };
     fields.push(field);
@@ -1261,6 +1266,10 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
   const texts: Record<'Comments' | 'Links' | 'Form' | 'Bookmarks', string[]> = { Comments: [], Links: [], Form: [], Bookmarks: [] };
   let signed = false as boolean;
   let attachments = 0;
+  const embedded: Array<{ o: Obj; holder?: Obj; params?: Dict }> = [];
+  /** Associated files (`/AF`), of the document or of any object, and the comments of each page. */
+  const associated: Array<{ o: Obj; d: Dict; e: Entry }> = [];
+  const pageAnnots: Array<{ o: Obj; e: Entry }> = [];
 
   const onDict = (o: Obj, d: Dict) => {
     const type = nameOf(file.resolve(valueOf(d, 'Type')));
@@ -1280,7 +1289,9 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
       addIgnore(roles, d, 'Thumb');
       const th = entryOf(d, 'Thumb');
       if (th) thumbs.push({ o, e: th, page: pageOf.get(d) });
+      for (const e of d.entries) if (e.key === 'Annots') pageAnnots.push({ o, e });
     }
+    for (const e of d.entries) if (e.key === 'AF') associated.push({ o, d, e });
     if (subtype && MARKUP.has(subtype) && (type === 'Annot' || entryOf(d, 'Rect'))) {
       annots.push({ o, d, page: pageOf.get(d) ?? (d === o.value ? pageOf.get(o.num) : undefined) });
       addIgnore(roles, d, 'M', 'CreationDate');
@@ -1289,14 +1300,11 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
       if (text?.t === 'str') texts.Comments.push(textOf(text.v));
     }
     if (type === 'EmbeddedFile' && d === o.value && o.stream) {
-      attachments++;
       const pv = valueOf(d, 'Params');
       const pd = file.dict(pv);
       const holder = pv?.t === 'ref' ? file.get(pv.num) : o;
-      if (pd && holder) {
-        params.push({ o: holder, d: pd });
-        addIgnore(roles, pd, 'CreationDate', 'ModDate');
-      }
+      embedded.push({ o, holder: holder ?? undefined, params: pd });
+      if (pd) addIgnore(roles, pd, 'CreationDate', 'ModDate');
     }
     const s = nameOf(file.resolve(valueOf(d, 'S')));
     const fileKeys = type === 'Filespec' || entryOf(d, 'EF') ? ['F', 'UF', 'DOS', 'Mac', 'Unix'] : s === 'GoToR' || s === 'Launch' || s === 'GoToE' ? ['F'] : [];
@@ -1336,6 +1344,173 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
   const ordered = [...used.values()].sort((x, y) => x.num - y.num);
   for (const o of ordered) if (o !== infoObj) visit(o, o.value, 0);
   if (signed) throw new ProtectedFileError('signed');
+
+  // ----- Content Credentials (C2PA) -----
+  // The manifest store is an embedded file whose file specification says /AFRelationship
+  // /C2PA_Manifest (and /Subtype /application#2Fc2pa). The catalog lists it in /AF, and also in the
+  // EmbeddedFiles name tree or in a FileAttachment annotation; objects can have their own (C2PA,
+  // appendix A.4). Removing them takes it out of every one of those places.
+  const isC2paSpec = (d: Dict | undefined): boolean => {
+    if (!d) return false;
+    if (nameOf(file.resolve(valueOf(d, 'AFRelationship'))) === 'C2PA_Manifest') return true;
+    if (nameOf(file.resolve(valueOf(d, 'Subtype'))) === 'application/c2pa') return true;
+    return (file.dict(valueOf(d, 'EF'))?.entries ?? []).some((e) => {
+      const s = e.value.t === 'ref' ? file.get(e.value.num) : undefined;
+      return !!s?.stream && s.value.t === 'dict' && nameOf(file.resolve(valueOf(s.value, 'Subtype'))) === 'application/c2pa';
+    });
+  };
+  /** The object an array or dictionary is written in: its own, when it is a reference, or `o`. */
+  const holderOf = (v: Value, o: Obj): { o: Obj; v: Value } | undefined => {
+    if (v.t !== 'ref') return { o, v };
+    const h = file.get(v.num);
+    return h ? { o: h, v: h.value } : undefined;
+  };
+  const specs = new Set<Dict>();
+  const manifests: Obj[] = [];
+  const noteSpec = (v: Value): boolean => {
+    const d = file.dict(v);
+    if (!d || !isC2paSpec(d)) return false;
+    if (!specs.has(d)) {
+      specs.add(d);
+      for (const e of file.dict(valueOf(d, 'EF'))?.entries ?? []) {
+        const s = e.value.t === 'ref' ? file.get(e.value.num) : undefined;
+        if (s?.stream && !manifests.includes(s)) manifests.push(s);
+      }
+    }
+    return true;
+  };
+  /** Items to take out of an array, and `/AF` entries that had nothing else. */
+  const cuts: Array<{ o: Obj; v: Value }> = [];
+  const afDrops: Array<{ o: Obj; e: Entry }> = [];
+  const cut = (o: Obj, ...items: Value[]) => {
+    for (const v of items) {
+      cuts.push({ o, v });
+      roles.omit.add(v);
+    }
+  };
+  for (const { o, d, e } of associated) {
+    const h = holderOf(e.value, o);
+    if (h?.v.t !== 'arr') continue;
+    const hits = h.v.items.filter((x) => noteSpec(x));
+    if (!hits.length) continue;
+    // An empty /AF is not allowed: it goes whole.
+    if (hits.length === h.v.items.length) {
+      afDrops.push({ o, e });
+      addIgnore(roles, d, 'AF');
+    } else cut(h.o, ...hits);
+  }
+  /** `/Limits` of name tree nodes written again without Content Credentials, and an EmbeddedFiles left with nothing. */
+  const limits: Array<{ o: Obj; v: Value; text: string }> = [];
+  let treeDrop: { o: Obj; e: Entry } | undefined;
+  /**
+   * Takes the Content Credentials out of a node of the EmbeddedFiles name tree, and nodes they leave
+   * empty out of their parent. Returns the least and greatest names left (none: empty), and whether
+   * anything was taken out; undefined for a node it cannot read, which stays as it is.
+   */
+  type Keys = { first?: Extract<Value, { t: 'str' }>; last?: Extract<Value, { t: 'str' }>; known: boolean; cut: boolean };
+  const walkNames = (v: Value | undefined, o: Obj, depth: number, seen: Set<number>): Keys | undefined => {
+    if (!v || depth > 32) return undefined;
+    if (v.t === 'ref') {
+      if (seen.has(v.num)) return undefined;
+      seen.add(v.num);
+    }
+    const node = holderOf(v, o);
+    if (node?.v.t !== 'dict') return undefined;
+    const out: Keys = { known: true, cut: false };
+    const note = (key: Value | undefined) => {
+      const s = file.resolve(key);
+      if (s?.t !== 'str') out.known = false;
+      else {
+        out.first ??= s;
+        out.last = s;
+      }
+    };
+    const kids = valueOf(node.v, 'Kids');
+    const hk = kids && holderOf(kids, node.o);
+    if (hk?.v.t === 'arr') {
+      for (const k of hk.v.items) {
+        const r = walkNames(k, hk.o, depth + 1, seen);
+        if (!r) out.known = false;
+        else if (r.cut && !r.first && r.known) {
+          cut(hk.o, k);
+          out.cut = true;
+        } else {
+          out.cut ||= r.cut;
+          out.known &&= r.known;
+          if (r.first) note(r.first);
+          if (r.last) note(r.last);
+        }
+      }
+    }
+    const list = valueOf(node.v, 'Names');
+    const h = list && holderOf(list, node.o);
+    if (h?.v.t === 'arr') {
+      for (let i = 0; i + 1 < h.v.items.length; i += 2) {
+        if (noteSpec(h.v.items[i + 1])) {
+          cut(h.o, h.v.items[i], h.v.items[i + 1]);
+          out.cut = true;
+        } else note(h.v.items[i]);
+      }
+    }
+    // The least and greatest names of the node, without those of Content Credentials.
+    const lim = out.cut && out.known && out.first ? valueOf(node.v, 'Limits') : undefined;
+    const hl = lim && holderOf(lim, node.o);
+    if (hl && out.first && out.last) {
+      limits.push({ o: hl.o, v: hl.v, text: `[<${toHex(out.first.v)}> <${toHex(out.last.v)}>]` });
+      addIgnore(roles, node.v, 'Limits');
+    }
+    return out;
+  };
+  const names = valueOf(root, 'Names');
+  const namesNode = names && holderOf(names, rootObj);
+  const tree = namesNode?.v.t === 'dict' ? entryOf(namesNode.v, 'EmbeddedFiles') : undefined;
+  if (namesNode?.v.t === 'dict' && tree) {
+    const r = walkNames(tree.value, namesNode.o, 0, new Set());
+    // Nothing else was attached: the tree goes, and /Names with it if it had nothing else.
+    const namesEntry = entryOf(root, 'Names');
+    if (r?.cut && r.known && !r.first) {
+      if (namesEntry && namesNode.v.entries.every((e) => e.key === 'EmbeddedFiles')) {
+        treeDrop = { o: rootObj, e: namesEntry };
+        addIgnore(roles, root, 'Names');
+      } else {
+        treeDrop = { o: namesNode.o, e: tree };
+        addIgnore(roles, namesNode.v, 'EmbeddedFiles');
+      }
+    }
+  }
+  const c2paAnnots = new Set<Dict>();
+  for (const { o, e } of pageAnnots) {
+    const h = holderOf(e.value, o);
+    if (h?.v.t !== 'arr') continue;
+    for (const x of h.v.items) {
+      const ad = file.dict(x);
+      const fs = ad && nameOf(file.resolve(valueOf(ad, 'Subtype'))) === 'FileAttachment' ? valueOf(ad, 'FS') : undefined;
+      if (!fs || !noteSpec(fs)) continue;
+      cut(h.o, x);
+      c2paAnnots.add(ad!);
+    }
+  }
+  // Content Credentials are not an attachment of the person who made the file, nor a comment.
+  const c2paStreams = new Set(manifests.map((s) => s.num));
+  for (const x of embedded) {
+    if (c2paStreams.has(x.o.num)) continue;
+    attachments++;
+    if (x.params && x.holder) params.push({ o: x.holder, d: x.params });
+  }
+  for (let i = annots.length - 1; i >= 0; i--) if (c2paAnnots.has(annots[i].d)) annots.splice(i, 1);
+  let c2pa: C2paDetails | undefined;
+  if (specs.size) {
+    const stores = manifests.map((s) => decodeStream(s, file)).filter((x): x is Uint8Array => !!x);
+    c2pa = summarizeC2pa(stores);
+    fields.push(c2paField('c2pa', c2pa, 'AF'));
+    editors.push((removed, ed) => {
+      if (!removed('c2pa')) return;
+      for (const x of afDrops) ed.drop(x.o, x.e);
+      for (const x of cuts) ed.set(x.o, x.v, '');
+      for (const x of limits) ed.set(x.o, x.v, x.text);
+      if (treeDrop) ed.drop(treeDrop.o, treeDrop.e);
+    });
+  }
 
   // ----- XMP of the document -----
   if (docXmp) {
@@ -1541,7 +1716,14 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
   const oldInfo: string[] = [];
   const oldKinds = new Set<Kind>();
   const noteOld = (v: Value) => {
-    if (v.t !== 'dict' || valueOf(v, 'Type') || valueOf(v, 'Subtype') || valueOf(v, 'Parent')) return;
+    if (v.t !== 'dict') return;
+    // Content Credentials an earlier save attached: removing them removes these too.
+    if (nameOf(valueOf(v, 'AFRelationship')) === 'C2PA_Manifest' || nameOf(valueOf(v, 'Subtype')) === 'application/c2pa') {
+      oldInfo.push('Content Credentials');
+      oldKinds.add('c2pa');
+      return;
+    }
+    if (valueOf(v, 'Type') || valueOf(v, 'Subtype') || valueOf(v, 'Parent')) return;
     for (const e of v.entries) {
       const kind = INFO_KIND[e.key];
       if (!kind || kind === 'technical' || e.value.t !== 'str') continue;
@@ -1615,7 +1797,7 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
   const essence = (): Uint8Array[] => {
     if (essenceCache) return essenceCache;
     const ignored = (d: Dict, e: Entry) => METADATA_KEYS.has(e.key) || !!roles.ignore.get(d)?.has(e.key);
-    const content = reachable(file, [rootRef], undefined, ignored);
+    const content = reachable(file, [rootRef], roles.omit, ignored);
     const enc = new TextEncoder();
     const out: Uint8Array[] = [];
     const canon = (v: Value, depth: number): string => {
@@ -1630,7 +1812,10 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
         case 'ref':
           return `${v.num} ${v.gen} R`;
         case 'arr':
-          return `[${v.items.map((x) => canon(x, depth + 1)).join(' ')}]`;
+          return `[${v.items
+            .filter((x) => !roles.omit.has(x))
+            .map((x) => canon(x, depth + 1))
+            .join(' ')}]`;
         case 'dict': {
           const ignore = roles.ignore.get(v);
           const anon = roles.anonymous.has(v);
@@ -1696,14 +1881,29 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
   // ----- writing -----
   const write = (ctx: WriteContext): Patched => {
     const removed = removedFn(ctx);
-    if (ctx.aiLabel && !docXmp?.doc) ctx.notes.add('ai-label-unsupported');
     const ed = new Edits();
     for (const e of editors) e(removed, ed, ctx);
+    // The AI label, in an XMP of its own when the document has none (damaged XMP is not replaced).
+    let labelObj: { num: number; data: Uint8Array } | undefined;
+    if (ctx.aiLabel && !docXmp) {
+      // A number no object of the file has, nor had in an earlier version.
+      let last = (intOf(valueOf(file.trailer, 'Size')) ?? 1) - 1;
+      for (const n of file.entries.keys()) last = Math.max(last, n);
+      for (const n of used.keys()) last = Math.max(last, n);
+      labelObj = { num: last + 1, data: labelXmp(ctx.aiLabel) };
+      // A /Metadata that leads to no stream is replaced.
+      const old = entryOf(root, 'Metadata');
+      if (old) ed.set(rootObj, old.value, `${labelObj.num} 0 R`);
+      else ed.insert(rootObj, root, `/Metadata ${labelObj.num} 0 R`);
+    } else if (ctx.aiLabel && !docXmp?.doc) ctx.notes.add('ai-label-unsupported');
     const kept = infoKept(removed);
     const roots: Value[] = [rootRef];
     if (infoValue?.t === 'ref' && kept.length) roots.push(infoValue);
     if (infoValue?.t === 'dict') roots.push(...kept.map((e) => e.value));
     const keep = reachable(file, roots, ed.skip);
+    // Content Credentials still used from somewhere else (a structure tree pointing at the annotation)
+    // keep their place, but not their content.
+    if (removed('c2pa')) for (const s of manifests) if (keep.has(s.num)) ed.stream(s, new Uint8Array(0), 'raw');
 
     const parts: OutputPart[] = [];
     let size = 0;
@@ -1756,6 +1956,12 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
       } else if (o.open) put(enc.encode('\nendobj'));
       put(NL);
     }
+    if (labelObj) {
+      offsets.set(labelObj.num, { at: size, gen: 0 });
+      put(enc.encode(`${labelObj.num} 0 obj\n<< /Type /Metadata /Subtype /XML /Length ${labelObj.data.length} >>\nstream\n`));
+      put(labelObj.data);
+      put(enc.encode('\nendstream\nendobj\n'));
+    }
 
     // What the trailer says: the catalog, the information left, and the identifier.
     let t = `/Root ${rootRef.num} ${rootRef.gen} R`;
@@ -1768,7 +1974,7 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
       } else t += ` /ID [${ids.map((x) => `<${toHex(x.v)}>`).join('')}]`;
     }
 
-    let count = 1;
+    let count = labelObj ? labelObj.num + 1 : 1;
     for (const o of objects) count = Math.max(count, o.num + 1);
     if (!packed.length) {
       const xrefAt = size;
@@ -1859,6 +2065,7 @@ export function parsePdfDocument(b: Uint8Array, parsePhoto: PhotoParser): Parsed
     location,
     orientation: 1,
     content,
+    c2pa,
     write,
     essence,
     incomplete,

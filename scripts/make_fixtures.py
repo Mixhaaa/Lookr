@@ -412,7 +412,7 @@ def cose_sign(key, cert_der, payload):
     return cbor(('tag', 18, [protected, {}, None, sig]))
 
 
-def manifest(org, generator, assertions):
+def manifest(org, generator, assertions, title='image'):
     key, cert = make_signer(org)
     label = f'urn:c2pa:{uuidlib.uuid5(uuidlib.NAMESPACE_URL, org)}'
     store = superbox(UUID_ASSERTIONS, 'c2pa.assertions', assertions)
@@ -421,7 +421,7 @@ def manifest(org, generator, assertions):
         'claim_generator_info': {'name': generator, 'version': '1.0'},
         'signature': 'self#jumbf=c2pa.signature',
         'created_assertions': [{'url': 'self#jumbf=c2pa.assertions/c2pa.actions.v2', 'hash': b'\x00' * 32}],
-        'dc:title': 'image',
+        'dc:title': title,
     }
     claim_bytes = cbor(claim_obj)
     claim = superbox(UUID_CLAIM, 'c2pa.claim.v2', [jbox(b'cbor', claim_bytes)])
@@ -2287,11 +2287,311 @@ def make_protected_pdfs():
     write_other('signed.pdf', out)
 
 
+C2PA_NAME = 'Content Credentials'
+
+
+def hand_pdf(objects, root, info=None, packed=(), version=b'1.4'):
+    """A PDF written by hand: `objects` maps numbers to the bytes between `obj` and `endobj`.
+    Numbers in `packed` go into one compressed object stream, with a cross-reference stream;
+    without them, the cross-reference table is the classic one."""
+    import zlib
+    out = b'%PDF-' + version + b'\n%\xe2\xe3\xcf\xd3\n'
+    offsets = {}
+    plain = [n for n in sorted(objects) if n not in packed]
+    for n in plain:
+        offsets[n] = len(out)
+        out += b'%d 0 obj\n' % n + objects[n] + b'\nendobj\n'
+    trailer = b'/Root %d 0 R' % root + (b' /Info %d 0 R' % info if info else b'')
+    size = max(objects) + 1
+    if not packed:
+        xref = len(out)
+        out += b'xref\n0 %d\n0000000000 65535 f \n' % size
+        for n in range(1, size):
+            out += b'%010d 00000 n \n' % offsets[n] if n in offsets else b'0000000000 00000 f \n'
+        return out + b'trailer\n<< /Size %d %s >>\nstartxref\n%d\n%%%%EOF\n' % (size, trailer, xref)
+    stm, xrefnum = size, size + 1
+    members = sorted(packed)
+    head, body = b'', b''
+    for n in members:
+        head += b'%d %d ' % (n, len(body))
+        body += objects[n] + b'\n'
+    data = zlib.compress(head + body)
+    offsets[stm] = len(out)
+    out += b'%d 0 obj\n<< /Type /ObjStm /N %d /First %d /Filter /FlateDecode /Length %d >>\nstream\n' % (stm, len(members), len(head), len(data)) + data + b'\nendstream\nendobj\n'
+    xref = len(out)
+    offsets[xrefnum] = xref
+    rows = b''
+    for n in range(xrefnum + 1):
+        if n in offsets:
+            rows += bytes([1]) + offsets[n].to_bytes(3, 'big') + bytes([0])
+        elif n in members:
+            rows += bytes([2]) + stm.to_bytes(3, 'big') + bytes([members.index(n)])
+        else:
+            rows += bytes([0, 0, 0, 0, 255 if n == 0 else 0])
+    table = zlib.compress(rows)
+    out += (b'%d 0 obj\n<< /Type /XRef /Size %d /W [1 3 1] /Filter /FlateDecode /Length %d %s >>\nstream\n' % (xrefnum, xrefnum + 1, len(table), trailer)
+            + table + b'\nendstream\nendobj\nstartxref\n%d\n%%%%EOF\n' % xref)
+    return out
+
+
+def text_page(lines):
+    """The content of a page with lines of Helvetica (font /F1), from the top."""
+    out = b''
+    for i, (size, text) in enumerate(lines):
+        out += b'BT /F1 %d Tf 72 %d Td (%s) Tj ET\n' % (size, 770 - 24 * i, text.encode('latin-1'))
+    return out
+
+
+def flate_stream(data, extra=b''):
+    import zlib
+    z = zlib.compress(data)
+    return b'<< /Length %d /Filter /FlateDecode%s >>\nstream\n' % (len(z), extra) + z + b'\nendstream'
+
+
+def make_c2pa_pdf():
+    """A leaflet written with an AI assistant, with Content Credentials attached the way the C2PA
+    SDK (c2pa-rs) attaches them: an embedded file whose file specification says /AFRelationship
+    /C2PA_Manifest and /Subtype /application#2Fc2pa, listed in the catalog's /AF and in the
+    EmbeddedFiles name tree as "Content Credentials". It also has XMP, an attachment of its own
+    and the usual document information. The manifest names who signed it (an identity assertion)."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, TextStringObject
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4, invariant=1)
+    c.setTitle('Folleto de la exposici\u00f3n')
+    c.setAuthor('Mar\u00eda L\u00f3pez')
+    c.setCreator('Lookr Test Writer')
+    c.setFont('Helvetica-Bold', 20)
+    c.drawString(72, 770, 'Exposici\u00f3n de primavera')
+    c.setFont('Helvetica', 11)
+    c.drawString(72, 745, 'Del 3 al 28 de mayo, en la sala 2 del centro cultural.')
+    c.showPage()
+    c.save()
+
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(buf.getvalue())))
+    w.add_metadata({'/Producer': 'Lookr Test Writer 2.4', '/CreationDate': "D:20260510093000+02'00'", '/ModDate': "D:20260510094500+02'00'"})
+    meta = DecodedStreamObject()
+    meta.set_data(xmp_packet('''  <rdf:Description rdf:about=""
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:pdf="http://ns.adobe.com/pdf/1.3/">
+   <dc:creator><rdf:Seq><rdf:li>Mar\u00eda L\u00f3pez</rdf:li></rdf:Seq></dc:creator>
+   <xmp:CreatorTool>Lookr Test Writer 2.4</xmp:CreatorTool>
+   <xmp:CreateDate>2026-05-10T09:30:00+02:00</xmp:CreateDate>
+   <pdf:Producer>Lookr Test Writer 2.4</pdf:Producer>
+  </rdf:Description>'''))
+    meta.update({NameObject('/Type'): NameObject('/Metadata'), NameObject('/Subtype'): NameObject('/XML')})
+    w._root_object[NameObject('/Metadata')] = w._add_object(meta)
+    w.add_attachment('notas.txt', 'Imprimir 200 copias.\n'.encode())
+
+    m = manifest('Lookr Test Docs Inc.', 'Lookr Test Writer', [
+        cbor_assertion('c2pa.actions.v2', {'actions': [
+            {'action': 'c2pa.created', 'digitalSourceType': IPTC + 'trainedAlgorithmicMedia', 'softwareAgent': {'name': 'Lookr Test Assistant'}},
+        ]}),
+        cbor_assertion('cawg.identity', {'signer_payload': {'sig_type': 'cawg.x509.cose'}, 'signature': b'\x00' * 16}),
+        cbor_assertion('c2pa.hash.data', {'alg': 'sha256', 'hash': b'\x00' * 32, 'exclusions': []}),
+    ], title='folleto-exposicion.pdf')
+    data = DecodedStreamObject()
+    data.set_data(store([m]))
+    spec_ref = w._add_object(DictionaryObject({
+        NameObject('/Type'): NameObject('/Filespec'),
+        NameObject('/AFRelationship'): NameObject('/C2PA_Manifest'),
+        NameObject('/Subtype'): NameObject('/application/c2pa'),
+        NameObject('/Desc'): TextStringObject(C2PA_NAME),
+        NameObject('/F'): TextStringObject(C2PA_NAME),
+        NameObject('/UF'): TextStringObject(C2PA_NAME),
+        NameObject('/EF'): DictionaryObject({NameObject('/F'): w._add_object(data.flate_encode())}),
+    }))
+    w._root_object[NameObject('/AF')] = ArrayObject([spec_ref])
+    tree = w._root_object['/Names']['/EmbeddedFiles']
+    # Names in the tree are sorted: "Content Credentials" comes before "notas.txt".
+    tree[NameObject('/Names')] = ArrayObject([TextStringObject(C2PA_NAME), spec_ref] + list(tree['/Names']))
+    out = io.BytesIO()
+    w.write(out)
+    write_other('c2pa.pdf', out.getvalue())
+
+
+def make_c2pa_annot_pdf():
+    """A contract whose Content Credentials were added by a second save, attached the other way
+    the C2PA specification allows (the one it asks for when the file already has a signature): a
+    FileAttachment annotation on the first page (hidden, next to a comment) and the catalog's /AF,
+    an array of its own. The stream says /Subtype /application#2Fc2pa; the file has no XMP, and
+    the manifest no personal data."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.annotations import Text
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, FloatObject, NameObject, NumberObject, TextStringObject
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4, invariant=1)
+    c.setAuthor('Mar\u00eda L\u00f3pez')
+    c.setFont('Helvetica-Bold', 18)
+    c.drawString(72, 770, 'Contrato de servicios')
+    c.setFont('Helvetica', 11)
+    c.drawString(72, 745, 'Entre la empresa y el cliente, para el mantenimiento de la web.')
+    c.showPage()
+    c.save()
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(buf.getvalue())))
+    note = w.add_annotation(0, Text(rect=(500, 760, 520, 780), text='Falta la fecha de inicio', open=False))
+    note[NameObject('/T')] = TextStringObject('Juan P\u00e9rez')
+    note[NameObject('/M')] = TextStringObject('D:20260512100000Z')
+    first = io.BytesIO()
+    w.write(first)
+
+    w2 = PdfWriter(io.BytesIO(first.getvalue()), incremental=True)
+    w2.add_metadata({'/Producer': 'Lookr Test PDF Editor 5.0', '/ModDate': "D:20260512110000+02'00'"})
+    m = manifest('Lookr Test Sign Inc.', 'Lookr Test PDF Editor', [
+        cbor_assertion('c2pa.actions.v2', {'actions': [
+            {'action': 'c2pa.created', 'digitalSourceType': IPTC + 'digitalCreation', 'softwareAgent': 'Lookr Test PDF Editor 5.0'},
+        ]}),
+        cbor_assertion('c2pa.hash.data', {'alg': 'sha256', 'hash': b'\x00' * 32, 'exclusions': []}),
+    ], title='contrato-servicios.pdf')
+    data = DecodedStreamObject()
+    data.set_data(store([m]))
+    data.update({NameObject('/Type'): NameObject('/EmbeddedFile'), NameObject('/Subtype'): NameObject('/application/c2pa')})
+    spec_ref = w2._add_object(DictionaryObject({
+        NameObject('/Type'): NameObject('/Filespec'),
+        NameObject('/AFRelationship'): NameObject('/C2PA_Manifest'),
+        NameObject('/F'): TextStringObject(C2PA_NAME),
+        NameObject('/UF'): TextStringObject(C2PA_NAME),
+        NameObject('/EF'): DictionaryObject({NameObject('/F'): w2._add_object(data)}),
+    }))
+    annot_ref = w2._add_object(DictionaryObject({
+        NameObject('/Type'): NameObject('/Annot'),
+        NameObject('/Subtype'): NameObject('/FileAttachment'),
+        NameObject('/Rect'): ArrayObject([FloatObject(0), FloatObject(0), FloatObject(10), FloatObject(10)]),
+        NameObject('/F'): NumberObject(2),
+        NameObject('/FS'): spec_ref,
+        NameObject('/Contents'): TextStringObject(C2PA_NAME),
+    }))
+    page = w2.pages[0]
+    page[NameObject('/Annots')] = ArrayObject(list(page['/Annots']) + [annot_ref])
+    w2._root_object[NameObject('/AF')] = w2._add_object(ArrayObject([spec_ref]))
+    out = io.BytesIO()
+    w2.write(out)
+    write_other('c2pa-annot.pdf', out.getvalue())
+
+
+def make_c2pa_compressed_pdf():
+    """Content Credentials in a PDF 1.5 that keeps its objects in a compressed object stream: the
+    catalog's /AF and an EmbeddedFiles name tree with an intermediate node (/Kids). The manifest
+    says which file it was made from (an ingredient), and that an AI assistant rewrote part of it.
+    The file has no XMP."""
+    m = manifest('Lookr Test PDF Editor Inc.', 'Lookr Test PDF Editor', [
+        cbor_assertion('c2pa.actions.v2', {'actions': [
+            {'action': 'c2pa.opened', 'softwareAgent': 'Lookr Test PDF Editor 5.0'},
+            {'action': 'c2pa.edited', 'digitalSourceType': IPTC + 'compositeWithTrainedAlgorithmicMedia', 'softwareAgent': {'name': 'Lookr Test Assistant'}},
+            {'action': 'c2pa.converted', 'softwareAgent': 'Lookr Test PDF Editor 5.0'},
+        ]}),
+        cbor_assertion('c2pa.ingredient.v3', {'dc:title': 'presupuesto-borrador.docx', 'dc:format': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'relationship': 'parentOf'}),
+        cbor_assertion('c2pa.hash.data', {'alg': 'sha256', 'hash': b'\x00' * 32, 'exclusions': []}),
+    ], title='presupuesto.pdf')
+    name = pdf_literal(C2PA_NAME)
+    objects = {
+        1: b'<< /Type /Catalog /Pages 2 0 R /AF [5 0 R] /Names << /EmbeddedFiles 7 0 R >> /Lang (es-ES) >>',
+        2: b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        3: b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 9 0 R /Resources << /Font << /F1 4 0 R >> >> >>',
+        4: b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+        5: b'<< /Type /Filespec /AFRelationship /C2PA_Manifest /Subtype /application#2Fc2pa /F ' + name + b' /UF ' + name + b' /Desc ' + name + b' /EF << /F 10 0 R >> >>',
+        6: b'<< /Author ' + pdf_hex('Mar\u00eda L\u00f3pez') + b' /Producer (Lookr Test PDF Editor 5.0) /CreationDate (D:20260514120000+02\'00\') >>',
+        7: b'<< /Kids [8 0 R] >>',
+        8: b'<< /Limits [' + name + b' ' + name + b'] /Names [' + name + b' 5 0 R] >>',
+        9: flate_stream(text_page([(18, 'Presupuesto de la reforma'), (11, 'Cocina y bano: 12.400 EUR, IVA incluido.')])),
+        10: flate_stream(store([m])),
+    }
+    write_other('c2pa-compressed.pdf', hand_pdf(objects, root=1, info=6, packed=(1, 2, 3, 4, 5, 6, 7, 8), version=b'1.5'))
+
+
+def make_c2pa_only_pdf():
+    """A page made by an AI tool, with nothing in it but its Content Credentials (no information,
+    no XMP, no identifier): like a picture straight from a generator."""
+    m = manifest('Lookr Test AI Inc.', 'Lookr Test Generator', [
+        cbor_assertion('c2pa.actions.v2', {'actions': [
+            {'action': 'c2pa.created', 'digitalSourceType': IPTC + 'trainedAlgorithmicMedia', 'softwareAgent': {'name': 'Lookr Test Model'}},
+        ]}),
+        cbor_assertion('c2pa.hash.data', {'alg': 'sha256', 'hash': b'\x00' * 32, 'exclusions': []}),
+    ], title='paisaje.pdf')
+    name = pdf_literal(C2PA_NAME)
+    objects = {
+        1: b'<< /Type /Catalog /Pages 2 0 R /AF [5 0 R] /Names << /EmbeddedFiles << /Names [' + name + b' 5 0 R] >> >> >>',
+        2: b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        3: b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 6 0 R /Resources << /Font << /F1 4 0 R >> >> >>',
+        4: b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+        5: b'<< /Type /Filespec /AFRelationship /C2PA_Manifest /Subtype /application#2Fc2pa /F ' + name + b' /UF ' + name + b' /EF << /F 7 0 R >> >>',
+        6: flate_stream(text_page([(18, 'Un paisaje de montana al atardecer')])),
+        7: flate_stream(store([m])),
+    }
+    data = hand_pdf(objects, root=1)
+    write_other('c2pa-only.pdf', data)
+    return data
+
+
+def make_c2pa_signed_pdf():
+    """A signed contract with Content Credentials in a FileAttachment annotation, as the C2PA
+    specification asks for files that already have a signature. Lookr only inspects it."""
+    m = manifest('Lookr Test Sign Inc.', 'Lookr Test PDF Editor', [
+        cbor_assertion('c2pa.actions.v2', {'actions': [{'action': 'c2pa.created', 'digitalSourceType': IPTC + 'digitalCreation'}]}),
+        cbor_assertion('c2pa.hash.data', {'alg': 'sha256', 'hash': b'\x00' * 32, 'exclusions': []}),
+    ], title='contrato-firmado.pdf')
+    name = pdf_literal(C2PA_NAME)
+    objects = {
+        1: b'<< /Type /Catalog /Pages 2 0 R /AF [9 0 R] /AcroForm << /Fields [5 0 R] /SigFlags 3 >> >>',
+        2: b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        3: b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 7 0 R >> >> /Annots [5 0 R 11 0 R] >>',
+        4: flate_stream(text_page([(14, 'Contrato firmado')])),
+        5: b'<< /Type /Annot /Subtype /Widget /FT /Sig /T (Firma1) /Rect [0 0 0 0] /F 132 /P 3 0 R /V 6 0 R >>',
+        6: b'<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /Name ' + pdf_literal('Mar\u00eda L\u00f3pez') +
+           b' /M (D:20260502100000+02\'00\') /ByteRange [0 0 0 0] /Contents <' + b'00' * 64 + b'> >>',
+        7: b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+        8: b'<< /Author ' + pdf_literal('Mar\u00eda L\u00f3pez') + b' /Producer (Firmador 2.0) >>',
+        9: b'<< /Type /Filespec /AFRelationship /C2PA_Manifest /Subtype /application#2Fc2pa /F ' + name + b' /UF ' + name + b' /EF << /F 10 0 R >> >>',
+        10: flate_stream(store([m])),
+        11: b'<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 10 10] /F 2 /FS 9 0 R /Contents ' + name + b' >>',
+    }
+    write_other('c2pa-signed.pdf', hand_pdf(objects, root=1, info=8, version=b'1.7'))
+
+
+def append_update(base, objects, root, size):
+    """Saves `base` again by appending `objects` (number → bytes), the way an incremental save does."""
+    prev = int(base[base.rindex(b'startxref') + 9:].split()[0])
+    out = base
+    offsets = {}
+    for n in sorted(objects):
+        offsets[n] = len(out)
+        out += b'%d 0 obj\n' % n + objects[n] + b'\nendobj\n'
+    xref = len(out)
+    out += b'xref\n0 1\n0000000000 65535 f \n'
+    for n in sorted(objects):
+        out += b'%d 1\n%010d 00000 n \n' % (n, offsets[n])
+    return out + b'trailer\n<< /Size %d /Root %d 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n' % (size, root, prev, xref)
+
+
+def make_c2pa_removed_pdf():
+    """The leaflet made by an AI tool, saved again by a program that took its Content Credentials
+    out of the catalog, but left them in the file, in the first version."""
+    base = make_c2pa_only_pdf()
+    write_other('c2pa-removed.pdf', append_update(base, {1: b'<< /Type /Catalog /Pages 2 0 R >>'}, root=1, size=8))
+
+
+def make_c2pa_pdfs():
+    make_c2pa_pdf()
+    make_c2pa_annot_pdf()
+    make_c2pa_compressed_pdf()
+    make_c2pa_signed_pdf()
+    # Writes c2pa-only.pdf too.
+    make_c2pa_removed_pdf()
+
+
 def make_pdfs():
     make_report_pdf()
     make_libreoffice_pdf()
     make_compressed_pdf()
     make_protected_pdfs()
+    make_c2pa_pdfs()
 
 
 def soffice_save_as(src, ext, tmp):
@@ -2510,6 +2810,9 @@ if __name__ == '__main__':
     # `make_fixtures.py pdf` makes only the PDF files (they use letter.docx and camera.jpg).
     if sys.argv[1:] == ['pdf']:
         make_pdfs()
+    # `make_fixtures.py c2pa-pdf` makes only the PDF files with Content Credentials.
+    elif sys.argv[1:] == ['c2pa-pdf']:
+        make_c2pa_pdfs()
     # `make_fixtures.py odf` makes only the OpenDocument files (from letter.docx, accounts.xlsx,
     # slides.pptx and report.docx).
     elif sys.argv[1:] == ['odf']:

@@ -584,6 +584,7 @@ async function inspectPdf(src: Source, r: Report): Promise<void> {
   const texts = pdf.comments.map((c) => c.text).filter((t): t is string => !!t);
   r.add('PDF', 'Comments', texts.slice(0, 30).join('\n'), 'description');
   r.add('PDF', 'Attachments', pdf.attachments.join(', '), 'hidden');
+  if (pdf.c2pa) r.add('C2PA', 'Content Credentials', 'C2PA', 'c2pa', { where: 'AF' });
   pdf.photos.forEach((p, i) => r.photo(p, 'PDF', `Image ${i + 1}`));
 }
 

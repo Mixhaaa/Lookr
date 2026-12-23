@@ -1,6 +1,7 @@
 // PDF documents: the document information, XMP, comment authors and dates, page thumbnails,
 // programs' private data, earlier versions kept in the file and the metadata of the photos inside
-// are removed. The pages, their text, links, comments and attached files stay as they are:
+// are removed, and so are Content Credentials (C2PA) when the options say so. The pages, their
+// text, links, comments and attached files stay as they are:
 // poppler, pypdf and pdfminer read the clean files on their own, and poppler draws every page
 // pixel for pixel as it draws the original.
 
@@ -16,8 +17,10 @@ import {
   CorruptFileError,
   IncompleteFileError,
   inspectFile,
+  plan,
   PRESETS,
   ProtectedFileError,
+  UnsupportedFormatError,
   verify,
   type Analysis,
   type CleanOptions,
@@ -150,10 +153,59 @@ function compare(original: Uint8Array, clean: Uint8Array): Compared {
   return JSON.parse(r.stdout);
 }
 
+/**
+ * What pypdf finds of Content Credentials: the catalog's /AF, the attachments, the annotations,
+ * and their marks in any object or stream, decoded, or in the bytes of the file.
+ */
+const C2PA_TRACES = `
+import json, logging, sys
+logging.disable(logging.CRITICAL)
+from pypdf import PdfReader
+from pypdf.generic import StreamObject
+
+MARKS = ['C2PA', 'c2pa', 'Content Credentials', 'jumb']
+path = sys.argv[1]
+r = PdfReader(path, strict=True)
+root = r.trailer['/Root'].get_object()
+af = root.get('/AF')
+af = [str(x.get_object().get('/AFRelationship')) for x in (af.get_object() if af is not None else [])]
+annots = [str(a.get_object().get('/Subtype')) for p in r.pages for a in (p.get('/Annots') or [])]
+found = set()
+for n in range(1, int(r.trailer['/Size'])):
+    try:
+        o = r.get_object(n)
+    except Exception:
+        continue
+    if o is None:
+        continue
+    text, data = repr(o), b''
+    if isinstance(o, StreamObject):
+        try:
+            data = o.get_data()
+        except Exception:
+            pass
+    found.update(x for x in MARKS if x in text or x.encode() in data)
+raw = open(path, 'rb').read()
+found.update(x for x in MARKS if x.encode() in raw)
+xmp = r.xmp_metadata.stream.get_data().decode('utf-8', 'replace') if r.xmp_metadata else ''
+print(json.dumps({'af': af, 'attachments': sorted(r.attachments.keys()), 'annots': annots, 'catalog': sorted(root.keys()), 'found': sorted(found), 'xmp': xmp}))
+`;
+
+function c2paTraces(bytes: Uint8Array): { af: string[]; attachments: string[]; annots: string[]; catalog: string[]; found: string[]; xmp: string } {
+  const r = spawnSync('python3', ['-I', '-c', C2PA_TRACES, save(bytes, 'file.pdf')], { encoding: 'utf8', maxBuffer: 16 << 20 });
+  if (r.status !== 0) throw new Error(r.stderr);
+  return JSON.parse(r.stdout);
+}
+
 /** EXIF tags that only say how to show a photo: orientation, resolution, color, sizes. */
 const TECHNICAL_TAGS = new Set([0x0112, 0x011a, 0x011b, 0x0128, 0x0213, 0x8769, 0xa001, 0xa002, 0xa003, 0x9000, 0x9101, 0xa000, 0xa005]);
 
 const PDFS = ['report.pdf', 'compressed.pdf', 'letter-pdfa.pdf', 'document.pdf'];
+/**
+ * With Content Credentials: as the C2PA SDK attaches them, in a hidden annotation added by a later
+ * save, in object streams with a name tree of several levels, and in a file with nothing else.
+ */
+const C2PA_PDFS = ['c2pa.pdf', 'c2pa-annot.pdf', 'c2pa-compressed.pdf', 'c2pa-only.pdf'];
 
 describe('what a PDF reveals', () => {
   it('reads a report saved twice: information, XMP, comments, links, attachments and the photo', () => {
@@ -332,6 +384,169 @@ describe('cleaning a PDF', () => {
   });
 });
 
+describe('Content Credentials in a PDF', () => {
+  it('reads them as the C2PA SDK attaches them, and does not count them as an attachment', () => {
+    const a = analyze(load('other/c2pa.pdf'));
+    const f = field(a, 'Content Credentials')!;
+    expect(f.kind).toBe('c2pa');
+    expect(f.where).toBe('AF');
+    // The manifest says who signed it (an identity assertion).
+    expect(f.contains).toEqual(['author']);
+    expect(a.c2pa?.manifests[0].signer).toBe('Lookr Test Docs Inc.');
+    expect(a.c2pa?.manifests[0].generator).toContain('Lookr Test Writer');
+    expect(a.ai.detected).toBe(true);
+    expect(a.ai.labelValue).toMatch(/trainedAlgorithmicMedia$/);
+    // notas.txt is an attachment; the credentials are not.
+    expect(a.warnings).toContain('attachments');
+    expect(analyze(load('other/c2pa-only.pdf')).warnings).not.toContain('attachments');
+  });
+
+  it('reads them in an annotation a later save added, and in object streams with a name tree of several levels', () => {
+    const annot = analyze(load('other/c2pa-annot.pdf'));
+    expect(field(annot, 'Content Credentials')?.contains ?? []).toEqual([]);
+    expect(annot.c2pa?.manifests[0].signer).toBe('Lookr Test Sign Inc.');
+    // The hidden annotation that holds them is not a comment, nor an attachment.
+    expect(field(annot, 'CommentAuthors')?.value).toBe('Juan Pérez');
+    expect(annot.warnings).not.toContain('attachments');
+    expect(annot.ai.detected).toBe(false);
+    const packed = analyze(load('other/c2pa-compressed.pdf'));
+    // The name of the file it was made from, and an AI assistant that rewrote part of it.
+    expect(field(packed, 'Content Credentials')?.contains).toEqual(['description']);
+    expect(packed.c2pa?.manifests[0].signer).toBe('Lookr Test PDF Editor Inc.');
+    expect(packed.ai.labelValue).toMatch(/compositeWithTrainedAlgorithmicMedia$/);
+  });
+
+  it('removes them with privacy when they say who signed, and writes the AI label in their place', () => {
+    const original = load('other/c2pa.pdf');
+    const { result, after, check } = cleaned(original, PRESETS.privacy);
+    expect(check.imageIdentical).toBe(true);
+    expect(result.notes).toContain('ai-label-written');
+    expect(after.c2pa).toBeUndefined();
+    expect(field(after, 'Content Credentials')).toBeUndefined();
+    // What is left says the file was made with AI.
+    expect(personal(after).map((f) => f.kind)).toEqual(['ai-label']);
+    expect(after.ai.labelValue).toMatch(/trainedAlgorithmicMedia$/);
+    expect(after.warnings).toContain('attachments');
+    expect(result.size).toBeLessThan(original.length);
+    expect(clean(after, PRESETS.privacy).changed).toBe(false);
+    expect(clean(analyze(original), PRESETS.privacy).bytes).toEqual(result.bytes);
+    for (const text of ['C2PA_Manifest', 'application#2Fc2pa', 'Content Credentials', 'María']) {
+      expect(containsAscii(result.bytes, text), text).toBe(false);
+    }
+  });
+
+  it('removes them whenever something else changes, and with the preset that removes everything', () => {
+    for (const name of C2PA_PDFS) {
+      const original = load(`other/${name}`);
+      const { result, after, check } = cleaned(original, PRESETS.everything);
+      expect(result.changed, name).toBe(true);
+      expect(check.imageIdentical, name).toBe(true);
+      expect(field(after, 'Content Credentials'), name).toBeUndefined();
+      expect(clean(after, PRESETS.everything).changed, name).toBe(false);
+      expect(clean(analyze(original), PRESETS.everything).bytes, name).toEqual(result.bytes);
+    }
+    // Nothing personal in those of the annotation, but cleaning the comment breaks their signature.
+    const annot = cleaned(load('other/c2pa-annot.pdf'), PRESETS.privacy);
+    expect(annot.result.notes).toContain('c2pa-invalidated');
+    expect(field(annot.after, 'Content Credentials')).toBeUndefined();
+    expect(personal(annot.after)).toEqual([]);
+    // The name of the file it was made from is a description: privacy removes it.
+    const packed = cleaned(load('other/c2pa-compressed.pdf'), PRESETS.privacy);
+    expect(packed.result.removed.map((f) => f.key)).toContain('Content Credentials');
+    expect(packed.check.imageIdentical).toBe(true);
+    expect(containsAscii(packed.result.bytes, '/Type /ObjStm')).toBe(true);
+  });
+
+  it('writes the AI label in an XMP of its own when the PDF has none', () => {
+    const encoder = new TextEncoder();
+    // Data after the end makes privacy change the file, and so remove the credentials.
+    const only = load('other/c2pa-only.pdf');
+    for (const [name, original] of [
+      ['c2pa-only.pdf with data after the end', new Uint8Array([...only, ...encoder.encode('notes after the end')])],
+      ['c2pa-compressed.pdf', load('other/c2pa-compressed.pdf')],
+    ] as const) {
+      const { before, result, after, check } = cleaned(original, PRESETS.privacy);
+      expect(field(before, 'Iptc4xmpExt:DigitalSourceType'), name).toBeUndefined();
+      expect(result.notes, name).toContain('ai-label-written');
+      expect(result.notes, name).not.toContain('ai-label-unsupported');
+      expect(check.imageIdentical, name).toBe(true);
+      expect(personal(after).map((f) => f.kind), name).toEqual(['ai-label']);
+      expect(after.ai.labelValue, name).toBe(before.ai.labelValue);
+      expect(field(after, 'Content Credentials'), name).toBeUndefined();
+      expect(clean(after, PRESETS.privacy).changed, name).toBe(false);
+      // The preset that removes everything removes the label too.
+      expect(personal(cleaned(original, PRESETS.everything).after), name).toEqual([]);
+    }
+  });
+
+  it('keeps them when they hold nothing personal and nothing else changes, or when the options keep them', () => {
+    // Like a picture straight from an AI generator: privacy leaves it as it is.
+    const only = clean(analyze(load('other/c2pa-only.pdf')), PRESETS.privacy);
+    expect(only.changed).toBe(false);
+    expect(only.notes).toContain('nothing-to-remove');
+    // The preset for prompts only removes prompts.
+    expect(plan(analyze(load('other/c2pa.pdf')), PRESETS.prompt).unchanged).toBe(true);
+    // Options that remove only the credentials: the comment, its author and the earlier version stay.
+    const { result, after, check } = cleaned(load('other/c2pa-annot.pdf'), { remove: ['c2pa'], removeSensitive: false });
+    expect(result.removed.map((f) => f.key)).toEqual(['Content Credentials']);
+    expect(check.imageIdentical).toBe(true);
+    expect(field(after, 'CommentAuthors')?.value).toBe('Juan Pérez');
+    // In the clean file the earlier version is no longer one: it is data nothing uses.
+    expect(after.fields.find((f) => f.id === 'unused')?.contains).toContain('author');
+    expect(field(after, 'Content Credentials')).toBeUndefined();
+    expect(containsAscii(result.bytes, 'C2PA_Manifest')).toBe(false);
+  });
+
+  it('removes credentials an earlier save left in the file', () => {
+    const original = load('other/c2pa-removed.pdf');
+    const a = analyze(original);
+    expect(field(a, 'Content Credentials')).toBeUndefined();
+    const previous = field(a, 'PreviousVersions')!;
+    expect(previous.value).toBe('Content Credentials');
+    expect(previous.contains).toEqual(['c2pa']);
+    // Removing the credentials removes those too, even with options that keep hidden data.
+    const { result, check } = cleaned(original, { remove: ['c2pa'], removeSensitive: false });
+    expect(result.removed.map((f) => f.key)).toEqual(['PreviousVersions']);
+    expect(check.imageIdentical).toBe(true);
+    expect(containsAscii(result.bytes, 'C2PA_Manifest')).toBe(false);
+  });
+
+  it.skipIf(!hasTools)('leaves no trace pypdf can find, and the pages, comments and other attachments as they were', () => {
+    for (const name of C2PA_PDFS) {
+      const original = load(`other/${name}`);
+      // The search finds them in the original.
+      const before = c2paTraces(original);
+      expect(before.found, name).toContain('C2PA');
+      for (const preset of ['privacy', 'everything'] as const) {
+        const result = clean(analyze(original), PRESETS[preset]);
+        // c2pa-only.pdf with privacy: kept, as the test above says.
+        if (!result.changed) continue;
+        const label = `${name} (${preset})`;
+        const out = compare(original, result.bytes);
+        expect(out.pagesSame, label).toBe(true);
+        expect(out.textSame, label).toBe(true);
+        expect(out.minerSame, label).toBe(true);
+        expect(out.pypdfTextSame, label).toBe(true);
+        expect(out.pageCount[1], label).toBe(out.pageCount[0]);
+        expect(out.after.attachments, label).toEqual(out.before.attachments.filter((x) => x !== 'Content Credentials'));
+        expect(out.after.annots.map((x) => x.Subtype), label).toEqual(out.before.annots.map((x) => x.Subtype).filter((x) => x !== '/FileAttachment'));
+        const complaints = (s: string) => s.split('\n').filter(Boolean);
+        expect(complaints(out.pdfinfoErrors).filter((line) => !complaints(out.pdfinfoErrorsBefore).includes(line)), label).toEqual([]);
+        const traces = c2paTraces(result.bytes);
+        expect(traces.af, label).toEqual([]);
+        expect(traces.found, label).toEqual([]);
+      }
+    }
+    // The label written in place of the credentials, in the XMP (a new one in c2pa-compressed.pdf).
+    expect(c2paTraces(clean(analyze(load('other/c2pa.pdf')), PRESETS.privacy).bytes).xmp).toContain('>http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia<');
+    const packed = c2paTraces(clean(analyze(load('other/c2pa-compressed.pdf')), PRESETS.privacy).bytes);
+    expect(packed.xmp).toContain('>http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia<');
+    // Nothing else was attached: the name tree goes, and /Names, which held nothing else.
+    expect(packed.catalog).not.toContain('/Names');
+    expect(packed.catalog).toContain('/Metadata');
+  });
+});
+
 describe('PDFs Lookr only inspects', () => {
   it('does not clean encrypted or signed files', async () => {
     for (const [name, reason] of [
@@ -354,6 +569,16 @@ describe('PDFs Lookr only inspects', () => {
     }
     const signed = await inspectFile(bytesSource(load('other/signed.pdf')), 'signed.pdf');
     expect(signed.fields.find((f) => f.key === 'Author')?.value).toBe('María López');
+  });
+
+  it('shows the Content Credentials of a signed file', async () => {
+    const bytes = load('other/c2pa-signed.pdf');
+    expect(() => analyze(bytes)).toThrow(ProtectedFileError);
+    const inspection = await inspectFile(bytesSource(bytes), 'c2pa-signed.pdf');
+    expect(inspection.fields.find((f) => f.kind === 'c2pa')?.key).toBe('Content Credentials');
+    // Not an attachment, and the annotation that holds them is not a comment.
+    expect(inspection.fields.find((f) => f.key === 'Attachments')).toBeUndefined();
+    expect(inspection.fields.find((f) => f.key === 'Comments')).toBeUndefined();
   });
 
   it('does not clean a file that was cut off', async () => {
@@ -389,7 +614,7 @@ describe('damaged PDFs', () => {
   });
 
   it.skipIf(!hasTools)('cleans a file without a cross-reference table, reading every object', () => {
-    for (const name of ['report.pdf', 'compressed.pdf']) {
+    for (const name of ['report.pdf', 'compressed.pdf', 'c2pa-annot.pdf']) {
       const original = load(`other/${name}`);
       const broken = original.slice();
       // `startxref` no longer says where the tables are.
@@ -403,6 +628,7 @@ describe('damaged PDFs', () => {
       expect(out.pagesSame, name).toBe(true);
       expect(out.textSame, name).toBe(true);
       expect(containsAscii(result.bytes, 'Lucía Gómez'), name).toBe(false);
+      expect(containsAscii(result.bytes, 'C2PA_Manifest'), name).toBe(false);
     }
   });
 
@@ -421,10 +647,10 @@ describe('damaged PDFs', () => {
   });
 
   it('never throws anything but its own errors on random damage', () => {
-    const original = load('other/compressed.pdf');
     let seed = 7;
     const next = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0);
-    for (let n = 0; n < 60; n++) {
+    for (let n = 0; n < 120; n++) {
+      const original = load(`other/${['compressed.pdf', 'c2pa.pdf', 'c2pa-annot.pdf', 'c2pa-compressed.pdf'][n % 4]}`);
       const b = original.slice();
       for (let k = 0; k < 8; k++) b[next() % b.length] = next() & 0xff;
       try {
@@ -432,7 +658,8 @@ describe('damaged PDFs', () => {
         const r = clean(a, PRESETS.privacy);
         expect(r.bytes.length).toBeGreaterThan(0);
       } catch (e) {
-        expect(e instanceof CorruptFileError || e instanceof ProtectedFileError, String(e)).toBe(true);
+        // Damage at the start can leave no PDF to recognize.
+        expect(e instanceof CorruptFileError || e instanceof ProtectedFileError || e instanceof UnsupportedFormatError, String(e)).toBe(true);
       }
     }
   });

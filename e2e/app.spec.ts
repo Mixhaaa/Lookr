@@ -170,6 +170,26 @@ test('several files: the ones Lookr cleans go in one ZIP, the others are inspect
   await expectAccessible(page);
 });
 
+test('a PDF with Content Credentials: they are shown, removed, and the AI label is written in their place', async ({ page, isMobile }) => {
+  await page.goto('./');
+  await page.locator('input[type=file]').first().setInputFiles([fixture('other/c2pa.pdf')]);
+  const card = page.locator('.card').first();
+  await expect(card.getByText('Content Credentials', { exact: true })).toBeVisible();
+  await expect(card.getByText('Hecha con IA', { exact: true })).toBeVisible();
+  await card.getByRole('button', { name: 'Ver todos los datos' }).click();
+  await expect(card.getByText('Lookr Test Docs Inc.')).toBeVisible();
+  await expect(card.getByText('folleto-exposicion.pdf')).toBeVisible();
+  const download = page.waitForEvent('download');
+  await mainAction(page, isMobile, 'Limpiar y descargar').click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('c2pa-limpia.pdf');
+  const bytes = new Uint8Array(readFileSync(await file.path()));
+  for (const secret of ['C2PA_Manifest', 'application#2Fc2pa', 'Content Credentials', 'María']) expect(contains(bytes, secret), secret).toBe(false);
+  await expect(card.getByText(/Contenido idéntico/)).toBeVisible();
+  await expect(card.getByText('Se ha escrito la etiqueta estándar «Generada con IA» para que el archivo siga declarando su origen.')).toBeVisible();
+  await expectAccessible(page);
+});
+
 test('a song and a spreadsheet are cleaned; a path written in a cell is shown, and kept', async ({ page }) => {
   await page.goto('./');
   await page.locator('input[type=file]').first().setInputFiles([fixture('other/accounts.xlsx'), fixture('other/song.mp3')]);
